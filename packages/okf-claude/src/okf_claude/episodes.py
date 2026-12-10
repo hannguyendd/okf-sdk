@@ -21,6 +21,8 @@ from okf_core import OKFDocument, Storage, WorkspaceRegistry, okf_home
 
 from okf_backend import operations
 
+from okf_claude import weeks
+
 EPISODE_DIR = "episodes"
 EPISODE_TYPE = "episode"
 EPISODE_DIR_DESCRIPTION = (
@@ -47,10 +49,34 @@ def workspace_storage(workspace: str) -> Storage:
     return WorkspaceRegistry().get(workspace).storage
 
 
-def episode_id(session_id: str, started: datetime | None) -> str:
+def legacy_episode_id(session_id: str, started: datetime | None) -> str:
+    """The flat id episodes had before week folders: ``episodes/<date>-<short>``."""
     day = (started or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
     short = re.sub(r"[^A-Za-z0-9]", "", session_id)[:8] or "session"
     return f"{EPISODE_DIR}/{day.isoformat()}-{short}"
+
+
+def episode_id(session_id: str, started: datetime | None) -> str:
+    """``episodes/<monday>_<sunday>/<date>-<short>`` for the session's UTC start."""
+    when = (started or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    flat = legacy_episode_id(session_id, when)
+    return f"{EPISODE_DIR}/{weeks.week_folder(when)}/{flat.split('/', 1)[1]}"
+
+
+def ensure_week_dir(storage: Storage, folder: str) -> None:
+    """Give ``episodes/<folder>`` its week description unless it has one already."""
+    bounds = weeks.parse_week_folder(folder)
+    if bounds is None:
+        return
+    key = f"{EPISODE_DIR}/{folder}/_index.md"
+    try:
+        if storage.exists(key):
+            fm = OKFDocument.parse(storage.read_text(key)).frontmatter or {}
+            if str(fm.get("description") or "").strip():
+                return  # authored already (synthesized captions are not stored)
+        operations.describe_directory(storage, f"{EPISODE_DIR}/{folder}", weeks.week_description(bounds[0]))
+    except Exception as exc:
+        log(f"could not describe episodes/{folder}: {exc}")
 
 
 def prompt_text(name: str) -> str:
@@ -94,6 +120,13 @@ def summarize_with_claude(
 ) -> Summary:
     """Ask a headless, tool-less ``claude -p`` run to summarize a transcript."""
     prompt = prompt_text("episode_summary.md").replace("{{transcript}}", transcript_text)
+    return run_claude(prompt, model=model, claude_bin=claude_bin, timeout=timeout)
+
+
+def run_claude(
+    prompt: str, *, model: str = "haiku", claude_bin: str = "claude", timeout: int = 300
+) -> Summary:
+    """Run ``prompt`` through a headless, tool-less ``claude -p`` and parse its JSON."""
     workdir = okf_home()
     workdir.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -148,8 +181,10 @@ def write_episode(
         frontmatter["started"] = started.astimezone(timezone.utc).isoformat()
     if reason:
         frontmatter["end_reason"] = reason
-    if storage.exists(f"{concept_id}.md"):
-        return operations.patch_concept(storage, concept_id, frontmatter, summary.body)
+    legacy_id = legacy_episode_id(session_id, started)
+    for existing in (legacy_id, concept_id):
+        if storage.exists(f"{existing}.md"):
+            return operations.patch_concept(storage, existing, frontmatter, summary.body)
     first = not storage.is_dir(EPISODE_DIR)
     result = operations.add_concept(storage, concept_id, frontmatter, summary.body)
     if first:
@@ -157,10 +192,12 @@ def write_episode(
             operations.describe_directory(storage, EPISODE_DIR, EPISODE_DIR_DESCRIPTION)
         except ValueError:
             pass  # cosmetic; the synthesized description is an acceptable fallback
+    ensure_week_dir(storage, concept_id.split("/")[1])
     return result
 
 
-def _scan_episode_dir(storage: Storage, directory: str) -> list[dict]:
+def scan_dir(storage: Storage, directory: str, *, type_: str = EPISODE_TYPE) -> list[dict]:
+    """Concepts of ``type_`` directly in ``directory``: ``[{id, title, ..., frontmatter}]``."""
     items: list[dict] = []
     for entry in storage.list_dir(directory):
         if entry.is_dir or not entry.name.endswith(".md") or entry.name.startswith("_"):
@@ -171,7 +208,7 @@ def _scan_episode_dir(storage: Storage, directory: str) -> list[dict]:
         except Exception:
             continue
         fm = doc.frontmatter or {}
-        if fm.get("type") != EPISODE_TYPE:
+        if fm.get("type") != type_:
             continue
         items.append(
             {
@@ -181,9 +218,22 @@ def _scan_episode_dir(storage: Storage, directory: str) -> list[dict]:
                 "timestamp": str(fm.get("timestamp") or ""),
                 "project": fm.get("project"),
                 "body": doc.body or "",
+                "frontmatter": fm,
             }
         )
     return items
+
+
+def week_dirs(storage: Storage) -> list[str]:
+    """Valid week folder names under ``episodes/``, newest first."""
+    if not storage.is_dir(EPISODE_DIR):
+        return []
+    names = [
+        e.name
+        for e in storage.list_dir(EPISODE_DIR)
+        if e.is_dir and weeks.parse_week_folder(e.name) is not None
+    ]
+    return sorted(names, reverse=True)
 
 
 def _legacy_episode_dirs(storage: Storage) -> list[str]:
@@ -201,29 +251,41 @@ def _legacy_episode_dirs(storage: Storage) -> list[str]:
     return dirs
 
 
-def recent_episodes(
-    storage: Storage, *, project: str | None = None, limit: int = 5
-) -> list[dict]:
-    """Newest episodes first: ``[{id, title, description, timestamp, body}]``.
-
-    Reads the root ``episodes/`` plus ``<dir>/episodes/`` of each top-level
-    directory (episodes from before the migration to workspaces). When
-    ``project`` is given, episodes from that project are returned; episodes
-    from other projects are only used if the project has none.
-    """
-    if limit <= 0:
-        return []
+def flat_episodes(storage: Storage) -> list[dict]:
+    """Episodes outside week folders: root ``episodes/*.md`` and bundle-era ``<dir>/episodes/``."""
     items: list[dict] = []
     if storage.is_dir(EPISODE_DIR):
-        items.extend(_scan_episode_dir(storage, EPISODE_DIR))
+        items.extend(scan_dir(storage, EPISODE_DIR))
     try:
         for directory in _legacy_episode_dirs(storage):
             try:
-                items.extend(_scan_episode_dir(storage, directory))
+                items.extend(scan_dir(storage, directory))
             except Exception as exc:
                 log(f"skipping legacy episodes in {directory}: {exc}")
     except Exception as exc:
         log(f"legacy episode scan failed: {exc}")
+    return items
+
+
+def recent_episodes(
+    storage: Storage, *, project: str | None = None, limit: int = 5
+) -> list[dict]:
+    """Newest episodes first: ``[{id, title, description, timestamp, body, ...}]``.
+
+    Reads every week folder ``episodes/<monday>_<sunday>/``, the flat root
+    ``episodes/`` and ``<dir>/episodes/`` of each top-level directory (episodes
+    from before the migration to workspaces). When ``project`` is given,
+    episodes from that project are returned; episodes from other projects are
+    only used if the project has none.
+    """
+    if limit <= 0:
+        return []
+    items = flat_episodes(storage)
+    for folder in week_dirs(storage):
+        try:
+            items.extend(scan_dir(storage, f"{EPISODE_DIR}/{folder}"))
+        except Exception as exc:
+            log(f"skipping episodes in {folder}: {exc}")
     if project:
         mine = [e for e in items if e["project"] == project]
         items = mine or items

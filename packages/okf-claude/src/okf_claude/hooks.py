@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TextIO
@@ -25,7 +26,7 @@ from typing import Callable, TextIO
 from okf_core import INDEX_FILENAME, OKFDocument, Storage
 
 
-from okf_claude import episodes, transcript
+from okf_claude import episodes, projects, summaries, transcript
 from okf_claude.episodes import CHILD_ENV, Summary, log
 from okf_claude.servers import SERVER_NAME, dedupe, server_names, tool_prefix
 
@@ -101,6 +102,35 @@ def _overview_text(view: WorkspaceView, *, heading: str, budget: int) -> str:
     return "\n".join(lines)
 
 
+def _preview(body: str, prefix: str) -> str:
+    body = body.strip()
+    if len(body) > BODY_PREVIEW_CHARS:
+        body = body[:BODY_PREVIEW_CHARS].rstrip() + (
+            f"\n\n[... truncated; `{prefix}get` for the rest]"
+        )
+    return body
+
+
+def _weeks_text(weeks: list[dict], *, workspace: str, prefix: str, multi: bool) -> str:
+    if not weeks:
+        return ""
+    where = f" in `{workspace}`" if multi else ""
+    lines = ["", "", f"## Past weeks{where} (newest first)", ""]
+    for s in weeks:
+        fm = s["frontmatter"]
+        desc = f" — {s['description']}" if s["description"] else ""
+        lines.append(
+            f"- `{s['id']}` ({fm.get('week_start', '')}–{fm.get('week_end', '')}) "
+            f"**{s['title']}**{desc}"
+        )
+    body = _preview(weeks[0]["body"], prefix)
+    if body:
+        fm = weeks[0]["frontmatter"]
+        span = f"{fm.get('week_start', '')}–{fm.get('week_end', '')}"
+        lines += ["", f"### Latest weekly summary ({span}): {weeks[0]['title']}", "", body]
+    return "\n".join(lines)
+
+
 def _recent_text(recent: list[dict], *, workspace: str, prefix: str, multi: bool) -> str:
     if not recent:
         return ""
@@ -121,7 +151,10 @@ def _recent_text(recent: list[dict], *, workspace: str, prefix: str, multi: bool
 
 
 def build_context(
-    views: list[WorkspaceView], recent: list[dict], episodes_workspace: str | None = None
+    views: list[WorkspaceView],
+    recent: list[dict],
+    episodes_workspace: str | None = None,
+    weeks: list[dict] | None = None,
 ) -> str:
     """The SessionStart context: overviews, usage guidance, recent episodes."""
     multi = len(views) > 1
@@ -165,7 +198,8 @@ def build_context(
         .replace("{{episodes}}", f"`{ep_view.workspace}`")
         .replace(
             "{{recent}}",
-            _recent_text(recent, workspace=ep_view.workspace, prefix=ep_view.prefix, multi=multi),
+            _recent_text(recent, workspace=ep_view.workspace, prefix=ep_view.prefix, multi=multi)
+            + _weeks_text(weeks or [], workspace=ep_view.workspace, prefix=ep_view.prefix, multi=multi),
         )
         .rstrip()
         + "\n"
@@ -186,6 +220,7 @@ def session_start(
     *,
     episodes_workspace: str | None = None,
     recent: int = 5,
+    weeks: int = 4,
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
 ) -> int:
@@ -203,15 +238,20 @@ def session_start(
         views = [_view(ws, server) for ws, server in servers.items()]
         ep_ws = episodes_workspace if episodes_workspace in servers else views[0].workspace
         items: list[dict] = []
+        past: list[dict] = []
         try:
             storage = episodes.workspace_storage(ep_ws)
-            items = episodes.recent_episodes(storage, project=event.get("cwd"), limit=recent)
+            cwd = event.get("cwd")
+            project = projects.project_root(cwd) if cwd else None
+            items, past = summaries.session_memory(
+                storage, project=project, recent=recent, weeks=weeks
+            )
         except Exception as exc:
             log(f"session-start: could not read episodes: {exc}")
         output = {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": build_context(views, items, ep_ws),
+                "additionalContext": build_context(views, items, ep_ws, past),
             }
         }
         stdout.write(json.dumps(output))
@@ -280,25 +320,45 @@ def write_episode_from_transcript(
     reason: str | None = None,
     model: str = "haiku",
     summarize: Callable[[str], Summary] | None = None,
+    summarize_week: Callable[[str], Summary] | None = None,
+    today: date | None = None,
 ) -> dict | None:
-    """Summarize a transcript and write it as an episode; ``None`` if skipped."""
+    """Summarize a transcript and write it as an episode; ``None`` if skipped.
+
+    Afterwards (also for a skipped session) summarize this project's finished
+    weeks that need it; that step only logs on failure.
+    """
+    project = projects.project_root(cwd) if cwd else None
     turns = transcript.read_turns(transcript_path)
+    result: dict | None = None
     if transcript.user_prompt_count(turns) < MIN_USER_PROMPTS:
         log(f"episode {session_id}: fewer than {MIN_USER_PROMPTS} prompts; skipped")
-        return None
-    # Resolve (and check) the workspace before paying for a summary.
-    storage = episodes.workspace_storage(workspace)
-    text = transcript.render(turns)
-    summary = (summarize or (lambda t: episodes.summarize_with_claude(t, model=model)))(text)
-    result = episodes.write_episode(
-        storage,
-        summary,
-        session_id=session_id,
-        project=cwd,
-        started=transcript.started_at(turns),
-        reason=reason,
-    )
-    log(f"episode {session_id}: {result['action']} {result['concept_id']} in {workspace}")
+        if not project:
+            return None
+        storage = episodes.workspace_storage(workspace)
+    else:
+        # Resolve (and check) the workspace before paying for a summary.
+        storage = episodes.workspace_storage(workspace)
+        text = transcript.render(turns)
+        summary = (summarize or (lambda t: episodes.summarize_with_claude(t, model=model)))(text)
+        result = episodes.write_episode(
+            storage,
+            summary,
+            session_id=session_id,
+            project=project,
+            started=transcript.started_at(turns),
+            reason=reason,
+        )
+        log(f"episode {session_id}: {result['action']} {result['concept_id']} in {workspace}")
+    if project:
+        try:
+            weekly = summarize_week or (
+                lambda t: summaries.summarize_week_with_claude(t, model=model)
+            )
+            for r in summaries.summarize_due(storage, project, summarize=weekly, today=today):
+                log(f"week summary: {r['action']} {r['concept_id']} in {workspace}")
+        except Exception as exc:
+            log(f"week summaries for {project} failed: {exc!r}")
     return result
 
 

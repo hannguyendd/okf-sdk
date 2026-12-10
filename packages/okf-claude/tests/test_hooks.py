@@ -27,7 +27,7 @@ def test_session_start_lists_recent_episodes(storage):
                            session_id="abc12345", project="/p", started=datetime(2026, 11, 13, tzinfo=timezone.utc))
     _, out = _start({"cwd": "/p"})
     ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
-    assert "`episodes/2026-11-13-abc12345`" in ctx and "**Fix search** — Fixed dims" in ctx
+    assert "`episodes/2026-11-09_2026-11-15/2026-11-13-abc12345`" in ctx and "**Fix search** — Fixed dims" in ctx
     assert "### Last session: Fix search" in ctx and "## Goal\nfix" in ctx
 
 
@@ -69,10 +69,11 @@ def test_write_episode_from_transcript(storage, transcript_file):
         return Summary("Delete tool", "Safe delete", "## Goal\ndelete")
 
     r = hooks.write_episode_from_transcript("team", transcript_path=str(transcript_file),
-                                            session_id="deadbeef99", cwd="/p", summarize=summarize)
-    assert r["concept_id"] == "episodes/2026-11-13-deadbeef"
+                                            session_id="deadbeef99", cwd="/p", summarize=summarize,
+                                            summarize_week=lambda t: Summary("W", "", "w"))
+    assert r["concept_id"] == "episodes/2026-11-09_2026-11-15/2026-11-13-deadbeef"
     assert "Make it safe by default" in seen[0]
-    assert "created episodes/2026-11-13-deadbeef in team" in episodes.log_path().read_text()
+    assert "created episodes/2026-11-09_2026-11-15/2026-11-13-deadbeef in team" in episodes.log_path().read_text()
 
 
 def test_write_episode_skips_short_sessions(storage, tmp_path):
@@ -193,3 +194,120 @@ def test_session_start_cli_accepts_repeated_workspace(storage, capsys, monkeypat
         cli.main(["hook", "session-start", "-w", "team", "-w", "other", "--episodes", "team"])
     assert exc.value.code == 0
     assert "okf-other" in capsys.readouterr().out
+
+
+def test_write_episode_records_git_root_as_project(storage, transcript_file, tmp_path):
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        pytest.skip("git not installed")
+    repo = (tmp_path / "repo").resolve()
+    (repo / "sub").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    r = hooks.write_episode_from_transcript("team", transcript_path=str(transcript_file),
+                                            session_id="deadbeef99", cwd=str(repo / "sub"),
+                                            summarize=lambda t: Summary("T", "", "b"),
+                                            summarize_week=lambda t: Summary("W", "", "w"))
+    doc = storage.read_text(r["concept_id"] + ".md")
+    assert f"project: {repo}\n" in doc
+
+
+def _old_week_episode(storage, project="/p"):
+    storage.write_text(
+        "episodes/2026-11-02_2026-11-08/2026-11-03-old.md",
+        f"---\ntype: episode\ntitle: Old\nproject: {project}\ntimestamp: '2026-11-03T00:00:00Z'\n---\nold\n",
+    )
+
+
+def test_episode_job_summarizes_due_week(storage, transcript_file):
+    from datetime import date
+
+    from okf_claude import summaries
+
+    _old_week_episode(storage)
+    weekly = []
+    hooks.write_episode_from_transcript(
+        "team", transcript_path=str(transcript_file), session_id="deadbeef99", cwd="/p",
+        summarize=lambda t: Summary("S", "", "b"),
+        summarize_week=lambda t: weekly.append(t) or Summary("W", "", "w"), today=date(2026, 12, 10))
+    assert storage.exists(summaries.summary_id("2026-11-02_2026-11-08", "/p") + ".md")
+    # the session's own week (2026-11-09_2026-11-15) is finished too and gets summarized
+    assert len(weekly) == 2
+
+
+def test_short_session_still_summarizes_due_week(storage, tmp_path):
+    from datetime import date
+
+    from okf_claude import summaries
+
+    _old_week_episode(storage)
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n")
+    r = hooks.write_episode_from_transcript(
+        "team", transcript_path=str(t), session_id="s", cwd="/p",
+        summarize=lambda x: Summary("S", "", "b"),
+        summarize_week=lambda x: Summary("W", "", "w"), today=date(2026, 12, 10))
+    assert r is None
+    assert storage.exists(summaries.summary_id("2026-11-02_2026-11-08", "/p") + ".md")
+
+
+def test_week_summary_failure_does_not_fail_episode(storage, transcript_file):
+    from datetime import date
+
+    _old_week_episode(storage)
+
+    def boom(_):
+        raise RuntimeError("weekly down")
+
+    r = hooks.write_episode_from_transcript(
+        "team", transcript_path=str(transcript_file), session_id="deadbeef99", cwd="/p",
+        summarize=lambda t: Summary("S", "", "b"), summarize_week=boom, today=date(2026, 12, 10))
+    assert r["action"] == "created"
+    assert "weekly down" in episodes.log_path().read_text()
+
+
+def test_session_start_renders_past_weeks(storage):
+    from okf_claude import summaries
+
+    storage.write_text(
+        "episodes/2026-11-30_2026-12-06/a.md",
+        "---\ntype: episode\ntitle: A\nproject: /p\ntimestamp: '2026-12-01T00:00:00Z'\n---\nx\n",
+    )
+    eps = summaries._project_episodes(storage, "2026-11-30_2026-12-06", "/p")
+    summaries.write_week_summary(storage, "2026-11-30_2026-12-06", "/p", eps,
+                                 Summary("W", "Week desc", "## Themes\nweekly body"))
+    _, out = _start({"cwd": "/p"}, weeks=4)
+    ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert "## Past weeks (newest first)" in ctx
+    assert "(2026-11-30–2026-12-06) **W** — Week desc" in ctx and "weekly body" in ctx
+    assert "summary-*" in ctx
+    _, out = _start({"cwd": "/p"}, weeks=0)
+    assert "Past weeks" not in json.loads(out)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_session_start_cli_accepts_old_command_without_weeks(storage, capsys, monkeypatch):
+    from okf_claude import cli
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["hook", "session-start", "--workspace", "team", "--recent", "5"])
+    assert exc.value.code == 0
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["hook", "session-start", "--workspace", "team", "--recent", "5", "--weeks", "2"])
+    assert exc.value.code == 0
+
+
+def test_past_weeks_heading_names_the_week(storage):
+    from okf_claude import summaries
+
+    storage.write_text(
+        "episodes/2026-09-07_2026-09-13/a.md",
+        "---\ntype: episode\ntitle: A\nproject: /p\ntimestamp: '2026-09-08T00:00:00Z'\n---\nx\n",
+    )
+    eps = summaries._project_episodes(storage, "2026-09-07_2026-09-13", "/p")
+    summaries.write_week_summary(storage, "2026-09-07_2026-09-13", "/p", eps, Summary("Old W", "", "b"))
+    _, out = _start({"cwd": "/p"})
+    ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert "### Latest weekly summary (2026-09-07–2026-09-13): Old W" in ctx
+    assert "Last week:" not in ctx

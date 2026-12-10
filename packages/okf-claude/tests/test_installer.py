@@ -61,7 +61,7 @@ def test_remove_hooks_drops_empty_events():
 def test_hook_command_quotes_args(cfg):
     cfg.workspaces = ["my ws"]
     cmd = installer.hook_command(cfg, "SessionStart", "/v/okf-claude")
-    assert cmd == "/v/okf-claude hook session-start --workspace 'my ws' --recent 5"
+    assert cmd == "/v/okf-claude hook session-start --workspace 'my ws' --recent 5 --weeks 4"
     assert installer.hook_command(cfg, "SessionEnd", "/v/okf-claude").endswith("--model haiku")
 
 
@@ -141,7 +141,7 @@ def test_hook_commands_for_several_workspaces(cfg):
     cfg.episodes = "team"
     start = installer.hook_command(cfg, "SessionStart", "/v/okf-claude")
     assert start == ("/v/okf-claude hook session-start --workspace backend --workspace team "
-                     "--episodes team --recent 5")
+                     "--episodes team --recent 5 --weeks 4")
     end = installer.hook_command(cfg, "SessionEnd", "/v/okf-claude")
     assert end == "/v/okf-claude hook session-end --workspace team --model haiku"
 
@@ -191,3 +191,8 @@ def test_install_name_clash_fails_before_changes(cfg):
     with pytest.raises(ValueError):
         installer.install(cfg, run=run)
     assert run.calls == [] and not cfg.settings_path.exists()
+
+
+def test_hook_command_passes_weeks(cfg):
+    cfg.weeks = 0
+    assert installer.hook_command(cfg, "SessionStart", "/v/okf-claude").endswith("--recent 5 --weeks 0")

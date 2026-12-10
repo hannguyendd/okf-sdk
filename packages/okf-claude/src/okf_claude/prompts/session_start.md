@@ -19,7 +19,8 @@ do not call OKF tools just to look.
   gotcha, how a subsystem works), save it with `{{prefix}}add`, or
   `{{prefix}}patch` the concept that already covers it. Do not save secrets,
   personal data, or short-lived state.
-- `episodes/` in {{episodes}} is written automatically when a session ends; do
-  not write episodes yourself.
+- `episodes/` in {{episodes}} is written automatically when a session ends
+  (weekly folders with one `summary-*` per project per week); do not write
+  there yourself.
 - The user can run `/okf-remember` and `/okf-recall` for explicit saves and lookups.
 {{recent}}
