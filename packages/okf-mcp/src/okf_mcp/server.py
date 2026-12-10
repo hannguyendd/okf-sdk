@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
+import inspect
 from typing import Any
 
 from mcp.server.fastmcp import Context, FastMCP
 
-from okf_backend import operations
+from okf_backend import audit, operations
 from okf_backend.settings import BackendSettings
 from okf_core import Workspace, WorkspaceRegistry
 
@@ -80,7 +82,57 @@ def _echo(ws: Workspace, result: Any) -> dict:
     return {"workspace": ws.name, "items": result}
 
 
+def _client(ctx) -> str | None:
+    """``name/version`` from the MCP client's ``clientInfo``; ``None`` if unknown."""
+    try:
+        info = ctx.session.client_params.clientInfo
+        return f"{info.name}/{info.version}"
+    except Exception:  # noqa: BLE001 - no session (tests) or no clientInfo
+        return None
+
+
+def audited(fn):
+    """Record each call of the tool ``fn`` in the workspace's audit trail.
+
+    Arguments (minus ``ctx``), the result or the exception (re-raised unchanged)
+    and the duration are recorded; the tool's signature is preserved so FastMCP
+    builds the same schema. Auditing failures never affect the call."""
+    sig = inspect.signature(fn)
+    tool = fn.__name__.rstrip("_")
+
+    @functools.wraps(fn)
+    async def wrapper(ctx, *args, **kwargs):
+        if not BackendSettings().audit:
+            return await fn(ctx, *args, **kwargs)
+        try:
+            bound = sig.bind(ctx, *args, **kwargs)
+            bound.apply_defaults()
+            call_args = {k: v for k, v in bound.arguments.items() if k != "ctx"}
+        except TypeError:
+            call_args = {}
+        result, error = None, None
+        with audit.Timer() as t:
+            try:
+                result = await fn(ctx, *args, **kwargs)
+            except Exception as exc:
+                error = exc
+        try:
+            ws = workspace(ctx)
+        except Exception:  # noqa: BLE001 - unknown workspace: nowhere to record
+            ws = None
+        await asyncio.to_thread(
+            audit.record, ws, source="mcp", tool=tool, args=call_args,
+            duration_ms=t.ms, result=result, error=error, client=_client(ctx),
+        )
+        if error is not None:
+            raise error
+        return result
+
+    return wrapper
+
+
 @mcp.tool()
+@audited
 async def add(
     ctx: Context,
     concept_id: str,
@@ -100,6 +152,7 @@ async def add(
 
 
 @mcp.tool()
+@audited
 async def patch(
     ctx: Context,
     concept_id: str,
@@ -118,6 +171,7 @@ async def patch(
 
 
 @mcp.tool()
+@audited
 async def get(
     ctx: Context, concept_id: str
 ) -> dict:
@@ -127,6 +181,7 @@ async def get(
 
 
 @mcp.tool(name="list")
+@audited
 async def list_(
     ctx: Context,
     type: str | None = None,
@@ -141,6 +196,7 @@ async def list_(
 
 
 @mcp.tool()
+@audited
 async def read_index(
     ctx: Context,
     dir: str | None = None,
@@ -157,6 +213,7 @@ async def read_index(
 
 
 @mcp.tool()
+@audited
 async def move(
     ctx: Context,
     from_concept_id: str,
@@ -176,6 +233,7 @@ async def move(
 
 
 @mcp.tool()
+@audited
 async def delete(
     ctx: Context,
     concept_id: str,
@@ -195,6 +253,7 @@ async def delete(
 
 
 @mcp.tool()
+@audited
 async def reindex(ctx: Context) -> dict:
     """Regenerate every `_index.md` in the workspace from current content.
 
@@ -208,6 +267,7 @@ async def reindex(ctx: Context) -> dict:
 
 
 @mcp.tool()
+@audited
 async def describe(
     ctx: Context,
     dir: str,
@@ -226,6 +286,7 @@ async def describe(
 
 
 @mcp.tool()
+@audited
 async def mkdir(ctx: Context, dir: str, description: str | None = None) -> dict:
     """Create an empty directory `dir` (workspace-relative) with an optional description.
 
@@ -239,6 +300,7 @@ async def mkdir(ctx: Context, dir: str, description: str | None = None) -> dict:
 
 
 @mcp.tool()
+@audited
 async def search(
     ctx: Context, query: str, top_k: int = 5, paths: list[str] | None = None
 ) -> dict:
