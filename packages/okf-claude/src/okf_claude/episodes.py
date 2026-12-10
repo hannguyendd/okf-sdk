@@ -120,6 +120,13 @@ def summarize_with_claude(
 ) -> Summary:
     """Ask a headless, tool-less ``claude -p`` run to summarize a transcript."""
     prompt = prompt_text("episode_summary.md").replace("{{transcript}}", transcript_text)
+    return run_claude(prompt, model=model, claude_bin=claude_bin, timeout=timeout)
+
+
+def run_claude(
+    prompt: str, *, model: str = "haiku", claude_bin: str = "claude", timeout: int = 300
+) -> Summary:
+    """Run ``prompt`` through a headless, tool-less ``claude -p`` and parse its JSON."""
     workdir = okf_home()
     workdir.mkdir(parents=True, exist_ok=True)
     cmd = [
