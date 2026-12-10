@@ -55,6 +55,14 @@ ships `okf-migrate-v2 [--dry-run]`, which upgrades bundle-era workspaces to
 version 2 (rewrites links, moves descriptions and `okf_version`, drops
 `vectors.db`; idempotent).
 
+`okf_backend.audit` is the **audit trail**: every MCP tool call (the `audited`
+decorator in `okf_mcp.server`) and per-workspace REST request (`api.handler`)
+is recorded, reads and failures included, in `<workspace>/.okf/audit.db`
+(SQLite `calls` table; args truncated to 200 chars, results summarized).
+Recording never raises; `OKF_AUDIT=0` disables it (`create_app(audit=...)`).
+Read it with `okf-audit --workspace <ws> tail|stats|searches|export|prune`. See
+`docs/superpowers/specs/2026-12-10-okf-audit-trail-design.md`.
+
 **`packages/okf-mcp`** — a producer MCP server (official `mcp` SDK / FastMCP)
 that is a thin adapter over `okf_backend.operations`, **one workspace per
 server**: `okf-mcp --workspace <name>` (stdio, required) or
