@@ -113,3 +113,26 @@ def test_recent_episodes_top_level_dir_without_episodes_is_fine(storage):
     assert episodes.recent_episodes(storage) == []
     _put_episode(storage, "episodes/2026-11-05-new1.md", "New1", "2026-11-05T00:00:00Z")
     assert [e["title"] for e in episodes.recent_episodes(storage)] == ["New1"]
+
+
+def test_recent_episodes_reads_week_folders_and_flat(storage):
+    _put_episode(storage, "episodes/2026-11-09_2026-11-15/2026-11-13-a.md", "Week", "2026-11-13T00:00:00Z")
+    _put_episode(storage, "episodes/2026-11-05-b.md", "Flat", "2026-11-05T00:00:00Z")
+    _put_episode(storage, "episodes/notes/x.md", "Ignored", "2026-11-20T00:00:00Z")
+    _put_episode(storage, "episodes/2026-11-10_2026-11-16/bad.md", "BadFolder", "2026-11-21T00:00:00Z")
+    got = episodes.recent_episodes(storage, limit=10)
+    assert [e["title"] for e in got] == ["Week", "Flat"]
+    assert got[0]["id"] == "episodes/2026-11-09_2026-11-15/2026-11-13-a"
+
+
+def test_week_dirs_newest_first_and_ignores_others(storage):
+    for d in ["2026-11-02_2026-11-08", "2026-11-09_2026-11-15", "notes"]:
+        storage.write_text(f"episodes/{d}/x.md", "---\ntype: episode\n---\nx")
+    assert episodes.week_dirs(storage) == ["2026-11-09_2026-11-15", "2026-11-02_2026-11-08"]
+    assert episodes.week_dirs(storage.child("nothing")) == []
+
+
+def test_scan_dir_carries_frontmatter(storage):
+    _put_episode(storage, "episodes/2026-11-09_2026-11-15/a.md", "A", "2026-11-13T00:00:00Z")
+    [item] = episodes.scan_dir(storage, "episodes/2026-11-09_2026-11-15")
+    assert item["frontmatter"]["title"] == "A"
