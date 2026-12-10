@@ -40,6 +40,10 @@ class BackendSettings(BaseSettings):
     embedding_api_key: str | None = None
     embedding_max_chars: int = 6000
 
+    # Audit trail: record every MCP tool call / REST request in
+    # ``<workspace>/.okf/audit.db``. ``OKF_AUDIT=0`` disables it.
+    audit: bool = True
+
     def embedding_config(self) -> EmbeddingConfig | None:
         """The embedding client config, or ``None`` unless url and model are set."""
         if self.embedding_url and self.embedding_model:

@@ -26,7 +26,7 @@ The root `pyproject.toml` is a virtual workspace root; packages live under `pack
 | Package | What it is | Stack |
 |---|---|---|
 | [`okf-core`](../packages/okf-core/) | Library: read, index and validate OKF bundles (`OKFDocument`, `Bundle`, `regenerate_indexes`, `validate_bundle`), workspaces (`WorkspaceRegistry`, `Workspace`), `export_subtree`, and the `Storage` interface. | Python 3.12, PyYAML only |
-| [`okf-backend`](../packages/okf-backend/) | Operations (add, patch, move, delete, describe, mkdir, reindex), semantic search (embeddings + sqlite-vec), settings (`OKF_EMBEDDING_*`), the REST API (Starlette, CLI `okf-backend`), and the `okf-migrate-v2` migration. | Starlette, `pydantic-settings`, sqlite-vec |
+| [`okf-backend`](../packages/okf-backend/) | Operations (add, patch, move, delete, describe, mkdir, reindex), semantic search (embeddings + sqlite-vec), settings (`OKF_EMBEDDING_*`), the REST API (Starlette, CLI `okf-backend`), the `okf-migrate-v2` migration, and the audit trail (`okf-audit`). | Starlette, `pydantic-settings`, sqlite-vec |
 | [`okf-mcp`](../packages/okf-mcp/) | Thin MCP server for agents, one workspace per server: its tools call `okf_backend.operations` in-process (stdio or streamable-http). | `mcp` (FastMCP) |
 | [`okf-web`](../packages/okf-web/) | The **Memory portal** (**OK, Fine Memory**): the notebook-doodle UI, consuming the okf-backend REST API and served by `okf-backend --static`. | Vite, React 19, wouter, TanStack Query, Tailwind v4, rough.js |
 | [`okf-claude`](../packages/okf-claude/) | Claude Code integration: `setup`/`uninstall`, session hooks, slash commands. Uses okf-backend for operations and registers the okf-mcp server. | Python 3.12 |
@@ -73,6 +73,7 @@ Environment:
 |---|---|---|
 | `OKF_HOME` | `~/.okf` | where workspaces live |
 | `OKF_EMBEDDING_URL` / `OKF_EMBEDDING_MODEL` | unset | an OpenAI-compatible embeddings server; enables search |
+| `OKF_AUDIT` | on | `0`/`false` stops recording the audit trail |
 
 `OKF_EMBEDDING_*` may also come from a dotenv file: `./.env` (the directory the
 command starts in) beats `<OKF_HOME>/.env`, and a real environment variable
@@ -178,6 +179,30 @@ Without `OKF_EMBEDDING_URL` and `OKF_EMBEDDING_MODEL`, search is off and Okie
 naps on the search page. The REST route is `GET /api/workspaces/{ws}/search?paths=`
 (and the MCP tool takes `paths`: directory prefixes to limit the search).
 
+## Audit trail
+
+Every MCP tool call and every per-workspace REST request (reads and failures
+included) is recorded in the workspace's `.okf/audit.db` (SQLite, table
+`calls`): time, source (`mcp`/`rest`), tool or route, MCP client, a per-process
+`run_id`, ok/status/error, duration, the arguments (strings cut to 200
+characters) and a short result summary (search hit paths and scores, counts
+and the first 20 ids for listings). Recording never fails a call; non-local
+workspaces are not audited; `OKF_AUDIT=0` turns it off. Read it with
+`okf-audit --workspace NAME`:
+
+```
+okf-audit --workspace team tail --errors          # recent failed calls
+okf-audit --workspace team stats --since 7d       # per tool: calls, error %, p50/p95 ms
+okf-audit --workspace team searches --zero-hits   # searches that found nothing
+okf-audit --workspace team export > calls.jsonl
+okf-audit --workspace team prune --older-than 90d
+```
+
+The portal shows it too: **History** in a workspace's header
+(`#/w/<ws>/history`) lists the calls newest first, filterable by source and
+failures. It reads `GET /api/workspaces/<ws>/history?limit=&before=&source=&errors=`
+(newest first, `before` pages back past a call id), which is not itself recorded.
+
 ## Develop
 
 ```bash
@@ -224,7 +249,8 @@ How the art is generated: [`packages/okf-web/ASSETS_PROMPT.md`](../packages/okf-
 └── team/                        a workspace (one OKF bundle)
     ├── .okf/
     │   ├── workspace.json       {"version": 2, "color"?}: the crayon colour
-    │   └── vectors.db           search index
+    │   ├── vectors.db           search index
+    │   └── audit.db             audit trail of tool calls / requests
     ├── _index.md                generated listing (root; carries the workspace description)
     ├── _log.md                  change log
     ├── welcome.md               a concept

@@ -19,6 +19,26 @@ export interface Overview {
   recent: { id: string; title: string | null; type: string | null; timestamp: string | null }[];
 }
 
+/** One recorded MCP tool call or REST request from the workspace's audit trail (`.okf/audit.db`). */
+export interface HistoryCall {
+  id: number;
+  ts: string;
+  source: "mcp" | "rest";
+  /** MCP tool name (`search`) or REST route (`GET /concepts/{concept_id:path}`). */
+  tool: string;
+  client: string | null;
+  run_id: string | null;
+  ok: boolean;
+  status: number | null;
+  error: string | null;
+  duration_ms: number;
+  /** Arguments, long strings truncated. */
+  args: Record<string, unknown>;
+  /** A summary of the result (counts, ids, scores); null on failure. */
+  result: unknown;
+}
+export interface HistoryFilter { source?: "mcp" | "rest"; errors?: boolean }
+
 /** The workspace a request targets. */
 export interface Scope { ws: string }
 
@@ -64,6 +84,14 @@ export const api = {
   overview: (s: Scope) => call<Overview>("GET", `${base(s)}/overview`),
   reindex: (s: Scope) => call<{ count: number }>("POST", `${base(s)}/reindex`),
   /** Workspace-wide semantic search; `paths` narrows it to those directory subtrees. */
+  /** Newest-first audit trail; `before` pages back past a call id. Not itself recorded. */
+  history: (s: Scope, f: HistoryFilter = {}, before?: number, limit = 50) => {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (before !== undefined) qs.set("before", String(before));
+    if (f.source) qs.set("source", f.source);
+    if (f.errors) qs.set("errors", "1");
+    return call<HistoryCall[]>("GET", `${base(s)}/history?${qs}`);
+  },
   search: (s: Scope, q: string, paths: string[] = []) =>
     call<Hit[]>("GET", `${base(s)}/search?q=${seg(q)}&top_k=10${paths.map((p) => `&paths=${seg(p)}`).join("")}`),
 };

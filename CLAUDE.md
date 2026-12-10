@@ -55,6 +55,15 @@ ships `okf-migrate-v2 [--dry-run]`, which upgrades bundle-era workspaces to
 version 2 (rewrites links, moves descriptions and `okf_version`, drops
 `vectors.db`; idempotent).
 
+`okf_backend.audit` is the **audit trail**: every MCP tool call (the `audited`
+decorator in `okf_mcp.server`) and per-workspace REST request (`api.handler`)
+is recorded, reads and failures included, in `<workspace>/.okf/audit.db`
+(SQLite `calls` table; args truncated to 200 chars, results summarized).
+Recording never raises; `OKF_AUDIT=0` disables it (`create_app(audit=...)`).
+Read it with `okf-audit --workspace <ws> tail|stats|searches|export|prune`, or in
+the portal's History page (`GET .../history`, unaudited; `audit.history()`). See
+`docs/superpowers/specs/2026-12-10-okf-audit-trail-design.md`.
+
 **`packages/okf-mcp`** — a producer MCP server (official `mcp` SDK / FastMCP)
 that is a thin adapter over `okf_backend.operations`, **one workspace per
 server**: `okf-mcp --workspace <name>` (stdio, required) or
@@ -79,7 +88,7 @@ React 19 + wouter (hash routes) + TanStack Query + Radix Dialog +
 react-hook-form + sonner, drawn with rough.js / rough-notation on a
 lined-notebook theme. It consumes the okf-backend REST API and is scoped to
 workspaces (no index picker): routes `#/`, `#/w/:ws/`, `#/w/:ws/d/<dir>`,
-`#/w/:ws/c/<id>`, `#/w/:ws/search/<q>`. It is bun-only (no `pyproject.toml`),
+`#/w/:ws/c/<id>`, `#/w/:ws/search/<q>`, `#/w/:ws/history`. It is bun-only (no `pyproject.toml`),
 so the root uv workspace excludes it. Dev: `bun run dev` (proxies `/api` to
 `okf-backend` on 8765); prod: `bun run build` then
 `uv run okf-backend --static packages/okf-web/dist`. Tests: `bun run test`

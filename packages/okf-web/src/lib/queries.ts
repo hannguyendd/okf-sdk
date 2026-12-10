@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { api, Scope } from "./api";
+import { api, HistoryFilter, Scope } from "./api";
 import { useScope } from "./scope";
 
 /** Query keys. Everything for one workspace lives under `["ws", ws]`. */
@@ -13,6 +13,7 @@ export const keys = {
   search: (s: Scope, q: string) => [...keys.ws(s), "search", q] as const,
   overview: (s: Scope) => [...keys.ws(s), "overview"] as const,
   dirs: (s: Scope) => [...keys.ws(s), "dirs"] as const,
+  history: (s: Scope, f: HistoryFilter) => [...keys.ws(s), "history", f] as const,
 };
 
 export const useInfo = () => useQuery({ queryKey: keys.info, queryFn: api.info, staleTime: Infinity });
@@ -63,6 +64,19 @@ export function useScopeMutation<V, R>(fn: (s: Scope, vars: V) => Promise<R>, do
 export function useDirs(enabled = true) {
   const s = useScope();
   return useQuery({ queryKey: keys.dirs(s), queryFn: () => api.dirs(s), enabled });
+}
+
+export const HISTORY_PAGE = 50;
+
+/** The workspace's audit trail, newest first, a page at a time. */
+export function useHistory(f: HistoryFilter) {
+  const s = useScope();
+  return useInfiniteQuery({
+    queryKey: keys.history(s, f),
+    queryFn: ({ pageParam }) => api.history(s, f, pageParam, HISTORY_PAGE),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => (last.length < HISTORY_PAGE ? undefined : last[last.length - 1].id),
+  });
 }
 
 /** Concept/folder counts, types, and recent concepts of the current workspace. */

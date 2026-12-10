@@ -25,6 +25,14 @@ export function createBackend(opts: { readOnly?: boolean; search?: boolean; v1?:
   // An unmigrated (bundle-era) workspace: listed with its error, refused everywhere else.
   if (opts.v1) workspaces.old = { color: null, descriptions: {}, dirs: new Set(), concepts: {}, error: V1_ERROR };
   const calls: Call[] = [];
+  // Audit trail rows per workspace (GET …/history), newest has the highest id.
+  const history: Record<string, Record<string, any>[]> = {
+    w: [
+      { id: 1, ts: "2026-12-09T10:00:00.000+00:00", source: "mcp", tool: "search", client: "claude-code", run_id: "r", ok: true, status: null, error: null, duration_ms: 42.5, args: { query: "orders" }, result: { count: 1, hits: [{ path: "tables/_index.md", score: 0.9 }] } },
+      { id: 2, ts: "2026-12-09T10:01:00.000+00:00", source: "rest", tool: "PATCH /concepts/{concept_id:path}", client: null, run_id: "r", ok: true, status: 200, error: null, duration_ms: 7.25, args: { concept_id: "tables/users", body: "People." }, result: { action: "updated" } },
+      { id: 3, ts: "2026-12-09T10:02:00.000+00:00", source: "mcp", tool: "get", client: "claude-code", run_id: "r", ok: false, status: null, error: "FileNotFoundError: nope", duration_ms: 1.5, args: { concept_id: "nope" }, result: null },
+    ],
+  };
 
   const json = (data: unknown, status = 200) => HttpResponse.json(data as never, { status });
   const parent = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
@@ -71,6 +79,15 @@ export function createBackend(opts: { readOnly?: boolean; search?: boolean; v1?:
     const rest = m[2];
 
   if (rest === "tree") return json(tree(ix, url.searchParams.get("dir") ?? ""));
+    if (rest === "history") {
+      let rows = [...(history[m[1]] ?? [])].sort((a, b) => b.id - a.id);
+      const before = url.searchParams.get("before");
+      if (before) rows = rows.filter((r) => r.id < Number(before));
+      const source = url.searchParams.get("source");
+      if (source) rows = rows.filter((r) => r.source === source);
+      if (url.searchParams.get("errors")) rows = rows.filter((r) => !r.ok);
+      return json(rows.slice(0, Number(url.searchParams.get("limit") ?? 50)));
+    }
     if (rest === "overview") {
       const all = Object.entries(ix.concepts);
       const types: Record<string, number> = {};
@@ -134,5 +151,5 @@ export function createBackend(opts: { readOnly?: boolean; search?: boolean; v1?:
     return json({ error: "no route" }, 404);
   });
 
-  return { handler, workspaces, calls };
+  return { handler, workspaces, calls, history };
 }

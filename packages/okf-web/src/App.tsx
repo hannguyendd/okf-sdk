@@ -18,7 +18,7 @@ import { WorkspacesPage } from "./pages/WorkspacesPage";
  *   #/                         workspaces
  *   #/w/:ws/                   workspace root: overview, recent concepts, root folder
  *   …/d/<dir> directory   …/c/<id> concept   …/e/<id> edit   …/n/<dir> new concept
- *   …/search/<q> search
+ *   …/search/<q> search   …/history audit trail
  */
 /** Animate route changes as a page turn where View Transitions are supported. */
 const pageTurn: AroundNavHandler = (navigate, to, opts) => {

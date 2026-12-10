@@ -31,6 +31,7 @@ export const to = {
   edit: (id: string) => `/e/${enc(id)}`,
   new: (dir: string) => `/n/${enc(dir)}`,
   search: (q: string) => `/search/${encodeURIComponent(q)}`,
+  history: () => "/history",
 };
 
 export const parentDir = (id: string) => (id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "");
