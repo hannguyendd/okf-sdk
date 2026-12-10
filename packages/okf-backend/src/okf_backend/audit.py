@@ -213,6 +213,67 @@ def record(
             log.warning("okf audit: could not record %s call: %s", tool, exc)
 
 
+MAX_HISTORY = 200
+
+
+def history(
+    workspace,
+    *,
+    limit: int = 50,
+    before: int | None = None,
+    source: str | None = None,
+    errors: bool = False,
+    tool: str | None = None,
+) -> list[dict]:
+    """Newest-first audit rows (``args``/``result`` decoded, ``ok`` a bool).
+
+    ``before`` pages back past a row id. Reading never creates the database:
+    a workspace with no trail yet returns ``[]``."""
+    path = audit_db_path(workspace)
+    if path is None or not path.is_file():
+        return []
+    limit = max(1, min(int(limit), MAX_HISTORY))
+    clauses, params = [], []
+    if before is not None:
+        clauses.append("id < ?")
+        params.append(int(before))
+    if source:
+        clauses.append("source = ?")
+        params.append(source)
+    if errors:
+        clauses.append("ok = 0")
+    if tool:
+        clauses.append("tool = ?")
+        params.append(tool)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            f"SELECT * FROM calls{where} ORDER BY id DESC LIMIT ?", (*params, limit)
+        ).fetchall()
+    finally:
+        con.close()
+
+    def decode(text):
+        if text is None:
+            return None
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+
+    return [
+        {
+            **{k: r[k] for k in COLUMNS},
+            "ok": bool(r["ok"]),
+            "args": decode(r["args"]),
+            "result": decode(r["result"]),
+        }
+        for r in rows
+    ]
+
+
 class Timer:
     """``with Timer() as t: ...`` then ``t.ms`` is the elapsed milliseconds."""
 

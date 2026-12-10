@@ -15,6 +15,7 @@ import { param, to, useScope } from "../lib/scope";
 import { ConceptForm } from "./ConceptForm";
 import { ConceptPage } from "./ConceptPage";
 import { DirPage } from "./DirPage";
+import { HistoryPage } from "./HistoryPage";
 import { SearchPage } from "./SearchPage";
 import { WorkspacePage } from "./WorkspacePage";
 
@@ -73,6 +74,7 @@ export function WorkspaceLayout() {
         <form role="search" onSubmit={search} className="ml-auto shrink-0">
           <input type="search" aria-label="Search" placeholder="Search memory…" value={q} onChange={(e) => setQ(e.target.value)} className="field-line w-36 xl:w-44" />
         </form>
+        <Link href={to.history()} className="shrink-0 font-head" title="Every call to this workspace">History</Link>
         {!info.data
           ? <Scribble w={76} h={26} />
           : readOnly
@@ -99,6 +101,7 @@ export function WorkspaceLayout() {
           <Route path="/e/*">{(p) => <ConceptForm key={`e:${p["*"]}`} mode="edit" id={param(p["*"])} />}</Route>
           <Route path="/n/*">{(p) => <ConceptForm key={`n:${p["*"]}`} mode="new" dir={param(p["*"])} />}</Route>
           <Route path="/search/:q">{(p) => <SearchPage q={param(p.q)} />}</Route>
+          <Route path="/history"><HistoryPage /></Route>
           <Route path="/d/*">{(p) => <DirPage dir={param(p["*"])} />}</Route>
           <Route><WorkspacePage /></Route>
         </Switch>

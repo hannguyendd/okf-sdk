@@ -91,3 +91,49 @@ def test_unknown_workspace_no_crash(registry):
 def test_audit_flag_off(registry):
     client(registry, audit=False).get(f"{P}/concepts")
     assert not db(registry).exists()
+
+
+def test_history_newest_first_and_not_recorded(registry):
+    c = client(registry)
+    c.get(f"{P}/concepts")
+    c.get(f"{P}/concepts/missing")
+    resp = c.get(f"{P}/history")
+    assert resp.status_code == 200
+    calls = resp.json()
+    assert [h["tool"] for h in calls] == ["GET /concepts/{concept_id:path}", "GET /concepts"]
+    assert calls[0]["ok"] is False and calls[0]["status"] == 404
+    assert calls[0]["args"] == {"concept_id": "missing"}
+    assert calls[1]["ok"] is True and calls[1]["result"]["count"] == 0
+    assert len(rows(registry)) == 2  # reading the history added nothing
+
+
+def test_history_filters_and_paging(registry):
+    c = client(registry)
+    for _ in range(3):
+        c.get(f"{P}/concepts")
+    c.get(f"{P}/concepts/missing")
+    assert [h["ok"] for h in c.get(f"{P}/history?errors=1").json()] == [False]
+    assert c.get(f"{P}/history?source=mcp").json() == []
+    first = c.get(f"{P}/history?limit=2").json()
+    older = c.get(f"{P}/history?limit=2&before={first[-1]['id']}").json()
+    assert [h["id"] for h in first + older] == sorted((r["id"] for r in rows(registry)), reverse=True)
+
+
+def test_history_empty_without_creating_db(registry):
+    assert client(registry, audit=False).get(f"{P}/history").json() == []
+    assert not db(registry).exists()
+
+
+def test_unexpected_error_recorded_as_500(registry, monkeypatch):
+    from okf_backend import operations
+
+    def boom(*a, **kw):
+        raise RuntimeError("embedding server down")
+
+    monkeypatch.setattr(operations, "search_workspace", boom)
+    resp = TestClient(create_app(registry=registry), raise_server_exceptions=False).get(f"{P}/search?q=x")
+    assert resp.status_code == 500
+    assert resp.json() == {"error": "internal error: RuntimeError: embedding server down"}
+    [r] = rows(registry)
+    assert (r["tool"], r["status"], r["ok"]) == ("GET /search", 500, 0)
+    assert "embedding server down" in r["error"]

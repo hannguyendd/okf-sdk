@@ -198,6 +198,11 @@ okf-audit --workspace team export > calls.jsonl
 okf-audit --workspace team prune --older-than 90d
 ```
 
+The portal shows it too: **History** in a workspace's header
+(`#/w/<ws>/history`) lists the calls newest first, filterable by source and
+failures. It reads `GET /api/workspaces/<ws>/history?limit=&before=&source=&errors=`
+(newest first, `before` pages back past a call id), which is not itself recorded.
+
 ## Develop
 
 ```bash

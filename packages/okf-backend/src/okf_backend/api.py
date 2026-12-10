@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import posixpath
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -27,6 +28,8 @@ from okf_core.paths import is_hidden
 
 from okf_backend import audit as audit_mod
 from okf_backend import operations
+
+log = logging.getLogger("okf_backend.api")
 
 
 class _Forbidden(Exception):
@@ -226,6 +229,9 @@ def create_app(
                     msg = f"missing field: {msg}"
                 code = 404 if "not found" in msg else 400
                 return _error(msg, code)
+            except Exception as e:  # noqa: BLE001 - unexpected: a JSON 500, still audited
+                log.exception("%s %s failed", request.method, request.url.path)
+                return _error(f"internal error: {type(e).__name__}: {e}", 500)
 
         return endpoint
 
@@ -291,6 +297,17 @@ def create_app(
                 prefix + path, handler(fn, route=f"{methods[0]} {path}", **kw), methods=methods
             )
 
+        def history(request, body):
+            before = q(request, "before")
+            return audit_mod.history(
+                registry.get(request.path_params["workspace"]),
+                limit=int(q(request, "limit", 50)),
+                before=int(before) if before else None,
+                source=q(request, "source") or None,
+                errors=q(request, "errors", "") in ("1", "true"),
+                tool=q(request, "tool") or None,
+            )
+
         cid = lambda req: req.path_params["concept_id"]  # noqa: E731
         return [
             r("/tree", lambda rq, b: _tree(resolve(rq), q(rq, "dir")), ["GET"]),
@@ -351,7 +368,10 @@ def create_app(
             r("/reindex", lambda rq, b: operations.reindex_bundle(resolve(rq)), ["POST"], write=True),
             r("/search", search, ["GET"]),
             r("/overview", lambda rq, b: _overview(resolve(rq)), ["GET"]),
+            # Reading the trail is not itself recorded, or viewing it would grow it.
+            Route(prefix + "/history", handler(history), methods=["GET"]),
         ]
+
 
     def list_workspaces(request, body):
         # One unusable (v1 / corrupt) workspace must not hide the others: it is
