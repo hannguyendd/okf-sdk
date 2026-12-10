@@ -128,18 +128,26 @@ def summarize_due(
     force: bool = False,
     dry_run: bool = False,
 ) -> list[dict]:
-    """Summarize ``project``'s due weeks, oldest first; one result per week."""
+    """Summarize ``project``'s due weeks, oldest first; one result per week.
+
+    ``limit`` caps successful writes; attempts are capped at ``limit + 1`` so
+    weeks that keep failing cannot starve newer ones forever.
+    """
     todo = _candidates(storage, project, today or _today(), force)
-    if limit is not None:
-        todo = todo[:limit]
     results: list[dict] = []
+    written = 0
     for folder, eps in todo:
+        if limit is not None and (written >= limit or len(results) >= limit + 1):
+            break
         cid = summary_id(folder, project)
         res = {"week": folder, "project": project, "action": "would-write", "concept_id": cid}
-        if not dry_run:
+        if dry_run:
+            written += 1
+        else:
             try:
-                written = write_week_summary(storage, folder, project, eps, summarize(render_week(eps)))
-                res["action"] = written["action"]
+                out = write_week_summary(storage, folder, project, eps, summarize(render_week(eps)))
+                res["action"] = out["action"]
+                written += 1
             except Exception as exc:
                 res.update(action="failed", error=str(exc))
                 log(f"week summary {cid} failed: {exc!r}")
@@ -221,12 +229,18 @@ def _episode_day(item: dict) -> date | None:
     return None
 
 
-def migrate_flat_episodes(storage: Storage, *, dry_run: bool = False) -> list[tuple[str, str]]:
+def migrate_flat_episodes(
+    storage: Storage,
+    *,
+    dry_run: bool = False,
+    failed: list[tuple[str, str]] | None = None,
+) -> list[tuple[str, str]]:
     """Move flat ``episodes/*.md`` episodes into their week folders.
 
     The week comes from ``started``, else from the file name's date; episodes
     with neither stay put (logged). Bundle-era ``<dir>/episodes/`` is left
-    alone. Running it again moves nothing.
+    alone. Running it again moves nothing. A move that fails is logged,
+    appended to ``failed`` as ``(id, error)``, and skipped.
     """
     if not storage.is_dir(EPISODE_DIR):
         return []
@@ -239,7 +253,13 @@ def migrate_flat_episodes(storage: Storage, *, dry_run: bool = False) -> list[tu
         folder = weeks.week_folder(day)
         new_id = f"{EPISODE_DIR}/{folder}/{item['id'].rsplit('/', 1)[-1]}"
         if not dry_run:
-            operations.move_concept(storage, item["id"], new_id)
+            try:
+                operations.move_concept(storage, item["id"], new_id)
+            except Exception as exc:
+                log(f"migrate-episodes: {item['id']} -> {new_id} failed: {exc}")
+                if failed is not None:
+                    failed.append((item["id"], str(exc)))
+                continue
             episodes.ensure_week_dir(storage, folder)
         moved.append((item["id"], new_id))
     return moved

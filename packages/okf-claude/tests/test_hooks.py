@@ -296,3 +296,18 @@ def test_session_start_cli_accepts_old_command_without_weeks(storage, capsys, mo
     with pytest.raises(SystemExit) as exc:
         cli.main(["hook", "session-start", "--workspace", "team", "--recent", "5", "--weeks", "2"])
     assert exc.value.code == 0
+
+
+def test_past_weeks_heading_names_the_week(storage):
+    from okf_claude import summaries
+
+    storage.write_text(
+        "episodes/2026-09-07_2026-09-13/a.md",
+        "---\ntype: episode\ntitle: A\nproject: /p\ntimestamp: '2026-09-08T00:00:00Z'\n---\nx\n",
+    )
+    eps = summaries._project_episodes(storage, "2026-09-07_2026-09-13", "/p")
+    summaries.write_week_summary(storage, "2026-09-07_2026-09-13", "/p", eps, Summary("Old W", "", "b"))
+    _, out = _start({"cwd": "/p"})
+    ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert "### Latest weekly summary (2026-09-07–2026-09-13): Old W" in ctx
+    assert "Last week:" not in ctx

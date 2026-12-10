@@ -125,7 +125,9 @@ def _weeks_text(weeks: list[dict], *, workspace: str, prefix: str, multi: bool) 
         )
     body = _preview(weeks[0]["body"], prefix)
     if body:
-        lines += ["", f"### Last week: {weeks[0]['title']}", "", body]
+        fm = weeks[0]["frontmatter"]
+        span = f"{fm.get('week_start', '')}–{fm.get('week_end', '')}"
+        lines += ["", f"### Latest weekly summary ({span}): {weeks[0]['title']}", "", body]
     return "\n".join(lines)
 
 

@@ -141,12 +141,17 @@ def main(argv: list[str] | None = None) -> None:
             print(f"okf-claude {args.command}: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         if args.command == "migrate-episodes":
-            moves = summaries.migrate_flat_episodes(storage, dry_run=args.dry_run)
+            failed: list[tuple[str, str]] = []
+            moves = summaries.migrate_flat_episodes(storage, dry_run=args.dry_run, failed=failed)
             prefix = "would move " if args.dry_run else ""
             for old, new in moves:
                 print(f"{prefix}{old} -> {new}")
             verb = "would move" if args.dry_run else "moved"
             print(f"{verb} {len(moves)} episode{'s' if len(moves) != 1 else ''}")
+            for old, err in failed:
+                print(f"failed {old}: {err}", file=sys.stderr)
+            if failed:
+                raise SystemExit(1)
             return
         if args.all_projects:
             targets = summaries.projects_in(storage)

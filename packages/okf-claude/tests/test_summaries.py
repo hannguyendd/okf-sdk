@@ -219,3 +219,27 @@ def test_migrate_dry_run_moves_nothing(storage):
     assert summaries.migrate_flat_episodes(storage, dry_run=True) == [
         ("episodes/2026-11-05-b", "episodes/2026-11-02_2026-11-08/2026-11-05-b")]
     assert storage.exists("episodes/2026-11-05-b.md")
+
+
+def test_failing_oldest_weeks_do_not_starve_later_ones(storage):
+    for w, title in [("2026-11-09_2026-11-15", "Bad1"), ("2026-11-16_2026-11-22", "Bad2"), (W49, "Good")]:
+        _ep(storage, w, "a", "/p", f"{w[:10]}T01:00:00Z", title=title)
+
+    def summarize(text):
+        if "### Bad" in text:
+            raise RuntimeError("too big")
+        return Summary("W", "", "x")
+
+    r = summaries.summarize_due(storage, "/p", today=TODAY, summarize=summarize)
+    assert [x["action"] for x in r] == ["failed", "failed", "created"]
+    assert storage.exists(summaries.summary_id(W49, "/p") + ".md")
+
+
+def test_migrate_continues_past_a_failed_move(storage):
+    _flat(storage, "2026-11-05-a")
+    _flat(storage, "2026-11-06-b")
+    storage.write_text("episodes/2026-11-02_2026-11-08/2026-11-05-a.md", "---\ntype: episode\n---\nx\n")
+    failed = []
+    moved = summaries.migrate_flat_episodes(storage, failed=failed)
+    assert moved == [("episodes/2026-11-06-b", "episodes/2026-11-02_2026-11-08/2026-11-06-b")]
+    assert [f[0] for f in failed] == ["episodes/2026-11-05-a"]

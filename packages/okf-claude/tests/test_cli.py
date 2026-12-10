@@ -107,3 +107,15 @@ def test_cli_migrate_episodes(storage, capsys):
     out = capsys.readouterr().out
     assert "episodes/2026-11-05-b -> episodes/2026-11-02_2026-11-08/2026-11-05-b" in out and "1 episode" in out
     assert storage.exists("episodes/2026-11-02_2026-11-08/2026-11-05-b.md")
+
+
+def test_cli_migrate_episodes_reports_failures_and_exits_1(storage, capsys):
+    for name in ["2026-11-05-a", "2026-11-06-b"]:
+        storage.write_text(f"episodes/{name}.md",
+                           f"---\ntype: episode\ntitle: {name}\ntimestamp: '2026-11-05T00:00:00Z'\n---\nx\n")
+    storage.write_text("episodes/2026-11-02_2026-11-08/2026-11-05-a.md", "---\ntype: episode\n---\nx\n")
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["migrate-episodes", "-w", "team"])
+    assert exc.value.code == 1
+    out, err = capsys.readouterr()
+    assert "moved 1 episode" in out and "failed episodes/2026-11-05-a" in err
