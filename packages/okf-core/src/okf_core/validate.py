@@ -70,6 +70,15 @@ def _split_frontmatter(text: str) -> tuple[str, dict[str, Any]]:
     return ("ok", fm)
 
 
+def _body_after_frontmatter(lines: list[str]) -> str:
+    """The text after a leading ``---`` frontmatter block (``lines[0]`` is the
+    opening delimiter). An unterminated block has no body."""
+    for i in range(1, len(lines)):
+        if lines[i].strip() == _FRONTMATTER_DELIM:
+            return "\n".join(lines[i + 1 :])
+    return ""
+
+
 def _check_concept(rel: str, text: str) -> list[Violation]:
     out: list[Violation] = []
     status, fm = _split_frontmatter(text)
@@ -109,9 +118,10 @@ def _check_index(rel: str, text: str, is_root: bool) -> list[Violation]:
                     f"{INDEX_FILENAME} frontmatter may declare only '{allowed_str}'",
                 )
             )
-    if not _HEADING_RE.search(text):
+    body = _body_after_frontmatter(lines) if has_block else text
+    if not _HEADING_RE.search(body):
         out.append(Violation("IDX-02", rel, f"{INDEX_FILENAME} has no section heading"))
-    for bullet in _BULLET_RE.findall(text):
+    for bullet in _BULLET_RE.findall(body):
         if not _LINK_RE.search(bullet):
             out.append(
                 Violation(

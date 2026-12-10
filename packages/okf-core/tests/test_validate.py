@@ -259,6 +259,42 @@ def test_index_without_heading_flags_idx_02(tmp_path: Path):
     assert "IDX-02" in _rules_for(validate_bundle(root), "tables/_index.md")
 
 
+def test_idx02_ignores_frontmatter_line_that_looks_like_a_bullet(tmp_path: Path):
+    # A wrapped YAML description can put "+ ..." or "- ..." at a line start.
+    root = tmp_path / "bundle"
+    _write(
+        root / "tables" / "_index.md",
+        """
+        ---
+        description: 'Web frontend with React + Bun
+          + Tailwind, and the - baseline
+          - every repo starts with.'
+        ---
+
+        # Tables
+
+        * [Orders](orders.md) - Orders.
+        """,
+    )
+    assert "IDX-02" not in _rules_for(validate_bundle(root), "tables/_index.md")
+
+
+def test_idx02_heading_must_be_in_body_not_frontmatter(tmp_path: Path):
+    root = tmp_path / "bundle"
+    _write(
+        root / "tables" / "_index.md",
+        """
+        ---
+        # A YAML comment, not a heading
+        description: Tables
+        ---
+
+        * [Orders](orders.md) - Orders.
+        """,
+    )
+    assert "IDX-02" in _rules_for(validate_bundle(root), "tables/_index.md")
+
+
 def test_log_non_iso_date_heading_flags_log_01(tmp_path: Path):
     root = tmp_path / "bundle"
     _write(
