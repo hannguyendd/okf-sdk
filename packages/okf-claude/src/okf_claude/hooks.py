@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, TextIO
@@ -25,7 +26,7 @@ from typing import Callable, TextIO
 from okf_core import INDEX_FILENAME, OKFDocument, Storage
 
 
-from okf_claude import episodes, projects, transcript
+from okf_claude import episodes, projects, summaries, transcript
 from okf_claude.episodes import CHILD_ENV, Summary, log
 from okf_claude.servers import SERVER_NAME, dedupe, server_names, tool_prefix
 
@@ -280,25 +281,45 @@ def write_episode_from_transcript(
     reason: str | None = None,
     model: str = "haiku",
     summarize: Callable[[str], Summary] | None = None,
+    summarize_week: Callable[[str], Summary] | None = None,
+    today: date | None = None,
 ) -> dict | None:
-    """Summarize a transcript and write it as an episode; ``None`` if skipped."""
+    """Summarize a transcript and write it as an episode; ``None`` if skipped.
+
+    Afterwards (also for a skipped session) summarize this project's finished
+    weeks that need it; that step only logs on failure.
+    """
+    project = projects.project_root(cwd) if cwd else None
     turns = transcript.read_turns(transcript_path)
+    result: dict | None = None
     if transcript.user_prompt_count(turns) < MIN_USER_PROMPTS:
         log(f"episode {session_id}: fewer than {MIN_USER_PROMPTS} prompts; skipped")
-        return None
-    # Resolve (and check) the workspace before paying for a summary.
-    storage = episodes.workspace_storage(workspace)
-    text = transcript.render(turns)
-    summary = (summarize or (lambda t: episodes.summarize_with_claude(t, model=model)))(text)
-    result = episodes.write_episode(
-        storage,
-        summary,
-        session_id=session_id,
-        project=projects.project_root(cwd) if cwd else None,
-        started=transcript.started_at(turns),
-        reason=reason,
-    )
-    log(f"episode {session_id}: {result['action']} {result['concept_id']} in {workspace}")
+        if not project:
+            return None
+        storage = episodes.workspace_storage(workspace)
+    else:
+        # Resolve (and check) the workspace before paying for a summary.
+        storage = episodes.workspace_storage(workspace)
+        text = transcript.render(turns)
+        summary = (summarize or (lambda t: episodes.summarize_with_claude(t, model=model)))(text)
+        result = episodes.write_episode(
+            storage,
+            summary,
+            session_id=session_id,
+            project=project,
+            started=transcript.started_at(turns),
+            reason=reason,
+        )
+        log(f"episode {session_id}: {result['action']} {result['concept_id']} in {workspace}")
+    if project:
+        try:
+            weekly = summarize_week or (
+                lambda t: summaries.summarize_week_with_claude(t, model=model)
+            )
+            for r in summaries.summarize_due(storage, project, summarize=weekly, today=today):
+                log(f"week summary: {r['action']} {r['concept_id']} in {workspace}")
+        except Exception as exc:
+            log(f"week summaries for {project} failed: {exc!r}")
     return result
 
 

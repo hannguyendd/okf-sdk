@@ -69,7 +69,8 @@ def test_write_episode_from_transcript(storage, transcript_file):
         return Summary("Delete tool", "Safe delete", "## Goal\ndelete")
 
     r = hooks.write_episode_from_transcript("team", transcript_path=str(transcript_file),
-                                            session_id="deadbeef99", cwd="/p", summarize=summarize)
+                                            session_id="deadbeef99", cwd="/p", summarize=summarize,
+                                            summarize_week=lambda t: Summary("W", "", "w"))
     assert r["concept_id"] == "episodes/2026-11-09_2026-11-15/2026-11-13-deadbeef"
     assert "Make it safe by default" in seen[0]
     assert "created episodes/2026-11-09_2026-11-15/2026-11-13-deadbeef in team" in episodes.log_path().read_text()
@@ -206,6 +207,61 @@ def test_write_episode_records_git_root_as_project(storage, transcript_file, tmp
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     r = hooks.write_episode_from_transcript("team", transcript_path=str(transcript_file),
                                             session_id="deadbeef99", cwd=str(repo / "sub"),
-                                            summarize=lambda t: Summary("T", "", "b"))
+                                            summarize=lambda t: Summary("T", "", "b"),
+                                            summarize_week=lambda t: Summary("W", "", "w"))
     doc = storage.read_text(r["concept_id"] + ".md")
     assert f"project: {repo}\n" in doc
+
+
+def _old_week_episode(storage, project="/p"):
+    storage.write_text(
+        "episodes/2026-11-02_2026-11-08/2026-11-03-old.md",
+        f"---\ntype: episode\ntitle: Old\nproject: {project}\ntimestamp: '2026-11-03T00:00:00Z'\n---\nold\n",
+    )
+
+
+def test_episode_job_summarizes_due_week(storage, transcript_file):
+    from datetime import date
+
+    from okf_claude import summaries
+
+    _old_week_episode(storage)
+    weekly = []
+    hooks.write_episode_from_transcript(
+        "team", transcript_path=str(transcript_file), session_id="deadbeef99", cwd="/p",
+        summarize=lambda t: Summary("S", "", "b"),
+        summarize_week=lambda t: weekly.append(t) or Summary("W", "", "w"), today=date(2026, 12, 10))
+    assert storage.exists(summaries.summary_id("2026-11-02_2026-11-08", "/p") + ".md")
+    # the session's own week (2026-11-09_2026-11-15) is finished too and gets summarized
+    assert len(weekly) == 2
+
+
+def test_short_session_still_summarizes_due_week(storage, tmp_path):
+    from datetime import date
+
+    from okf_claude import summaries
+
+    _old_week_episode(storage)
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n")
+    r = hooks.write_episode_from_transcript(
+        "team", transcript_path=str(t), session_id="s", cwd="/p",
+        summarize=lambda x: Summary("S", "", "b"),
+        summarize_week=lambda x: Summary("W", "", "w"), today=date(2026, 12, 10))
+    assert r is None
+    assert storage.exists(summaries.summary_id("2026-11-02_2026-11-08", "/p") + ".md")
+
+
+def test_week_summary_failure_does_not_fail_episode(storage, transcript_file):
+    from datetime import date
+
+    _old_week_episode(storage)
+
+    def boom(_):
+        raise RuntimeError("weekly down")
+
+    r = hooks.write_episode_from_transcript(
+        "team", transcript_path=str(transcript_file), session_id="deadbeef99", cwd="/p",
+        summarize=lambda t: Summary("S", "", "b"), summarize_week=boom, today=date(2026, 12, 10))
+    assert r["action"] == "created"
+    assert "weekly down" in episodes.log_path().read_text()

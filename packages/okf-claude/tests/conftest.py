@@ -4,6 +4,21 @@ import pytest
 from okf_core import WorkspaceRegistry
 
 
+@pytest.fixture(autouse=True)
+def _no_real_claude(monkeypatch):
+    """Fail loudly instead of spawning the real ``claude`` binary from a test."""
+    import subprocess
+
+    real_run = subprocess.run
+
+    def guarded(cmd, *a, **kw):
+        if isinstance(cmd, (list, tuple)) and cmd and str(cmd[0]).endswith("claude"):
+            raise AssertionError(f"test tried to run the real claude: {cmd[:3]}")
+        return real_run(cmd, *a, **kw)
+
+    monkeypatch.setattr(subprocess, "run", guarded)
+
+
 @pytest.fixture
 def okf_home(tmp_path, monkeypatch):
     home = tmp_path / "okf-home"
