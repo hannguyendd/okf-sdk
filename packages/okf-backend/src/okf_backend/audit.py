@@ -75,9 +75,20 @@ def connect(path: Path) -> sqlite3.Connection:
     """Open (creating if needed) an audit database: WAL, 2 s busy timeout."""
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path, timeout=2.0)
-    con.execute("PRAGMA journal_mode=WAL")
-    con.executescript(_SCHEMA)
-    return con
+    # Switching a fresh db to WAL returns SQLITE_BUSY at once (no busy wait)
+    # while another process is creating it too, so the setup is retried.
+    deadline = time.monotonic() + 2.0
+    while True:
+        try:
+            if con.execute("PRAGMA user_version").fetchone()[0] < 1:
+                con.execute("PRAGMA journal_mode=WAL")
+                con.executescript(_SCHEMA)
+            return con
+        except sqlite3.OperationalError:
+            if time.monotonic() >= deadline:
+                con.close()
+                raise
+            time.sleep(0.02)
 
 
 def tool_base(tool: str) -> str:

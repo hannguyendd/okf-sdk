@@ -142,3 +142,20 @@ def test_settings_audit_flag(monkeypatch):
     assert BackendSettings(_env_file=None).audit is True
     monkeypatch.setenv("OKF_AUDIT", "0")
     assert BackendSettings(_env_file=None).audit is False
+
+
+
+def test_concurrent_creation_of_fresh_db(tmp_path):
+    """Several processes creating the same db at once lose no rows."""
+    ctx = multiprocessing.get_context("spawn")
+    for round_ in range(4):
+        path = tmp_path / f"ws{round_}"
+        (path / ".okf").mkdir(parents=True)
+        procs = [ctx.Process(target=_writer, args=(path, 10)) for _ in range(4)]
+        for p in procs:
+            p.start()
+        for p in procs:
+            p.join()
+        con = sqlite3.connect(path / ".okf" / "audit.db")
+        assert con.execute("SELECT count(*) FROM calls").fetchone()[0] == 40
+        con.close()

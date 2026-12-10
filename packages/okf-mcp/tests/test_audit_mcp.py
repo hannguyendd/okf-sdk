@@ -109,3 +109,9 @@ def test_call_through_fastmcp_recorded(home, monkeypatch):
     [r] = rows(home)
     assert r["tool"] == "list"
     assert json.loads(r["args"]) == {"type": None, "prefix": "x"}
+
+
+def test_bad_settings_do_not_break_tools(home, monkeypatch):
+    monkeypatch.setenv("OKF_EMBEDDING_MAX_CHARS", "abc")
+    out = run(server.list_(_ctx(H)))
+    assert out["workspace"] == "w"

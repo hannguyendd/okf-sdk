@@ -91,6 +91,15 @@ def _client(ctx) -> str | None:
         return None
 
 
+def _audit_enabled() -> bool:
+    """``OKF_AUDIT`` (default on); a malformed ``OKF_*`` setting must not break
+    tools that do not use settings, so it falls back to the default."""
+    try:
+        return BackendSettings().audit
+    except Exception:  # noqa: BLE001 - pydantic ValidationError
+        return True
+
+
 def audited(fn):
     """Record each call of the tool ``fn`` in the workspace's audit trail.
 
@@ -102,7 +111,7 @@ def audited(fn):
 
     @functools.wraps(fn)
     async def wrapper(ctx, *args, **kwargs):
-        if not BackendSettings().audit:
+        if not _audit_enabled():
             return await fn(ctx, *args, **kwargs)
         try:
             bound = sig.bind(ctx, *args, **kwargs)
