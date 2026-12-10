@@ -25,6 +25,7 @@ from okf_core import (
 )
 from okf_core.paths import is_hidden
 
+from okf_backend import audit as audit_mod
 from okf_backend import operations
 
 
@@ -167,49 +168,95 @@ def create_app(
     search_max_chars: int = 6000,
     static_dir: Path | str | None = None,
     allowed_hosts: frozenset[str] | None = None,
+    audit: bool = True,
 ) -> Starlette:
     """Serve a workspace registry: each workspace is addressed under
     ``/api/workspaces/{workspace}``; search uses the workspace's ``.okf/vectors.db``.
 
     Cross-site writes are always refused; ``allowed_hosts`` (e.g.
     ``LOOPBACK_HOSTS``) also restricts the ``Host`` header, which ``okf-backend``
-    always sets. Write bodies must be ``application/json``."""
+    always sets. Write bodies must be ``application/json``. With ``audit`` (the
+    default) every per-workspace request is recorded in the workspace's
+    ``.okf/audit.db``."""
 
     def guard() -> None:
         if read_only:
             raise _Forbidden("server is read-only")
 
-    def handler(fn, *, write: bool = False, status: int = 200):
+    def handler(fn, *, write: bool = False, status: int = 200, route: str | None = None):
         async def endpoint(request: Request):
+            if route is None or not audit:
+                response, _ = await respond(request, {})
+                return response
+            body: dict = {}
+            with audit_mod.Timer() as t:
+                response, result = await respond(request, body)
+            await asyncio.to_thread(_record, request, route, body, response, result, t.ms)
+            return response
+
+        async def respond(request: Request, body: dict):
+            """``(response, result)``; ``body`` is filled in with the parsed JSON body."""
             try:
                 if write:
                     guard()
-                body = {}
                 if request.method in ("POST", "PATCH"):
                     raw = await request.body()
                     if raw:
                         media = request.headers.get("content-type", "").split(";")[0].strip().lower()
                         if media != "application/json":
                             raise _UnsupportedMediaType("request body must be application/json")
-                        body = await request.json()
+                        parsed = await request.json()
+                        if isinstance(parsed, dict):
+                            body.update(parsed)
+                        else:
+                            body = parsed
                 result = await asyncio.to_thread(fn, request, body)
-                return JSONResponse(result, status_code=status)
+                return JSONResponse(result, status_code=status), result
             except _Forbidden as e:
-                return JSONResponse({"error": str(e)}, status_code=403)
+                return _error(str(e), 403)
             except _UnsupportedMediaType as e:
-                return JSONResponse({"error": str(e)}, status_code=415)
+                return _error(str(e), 415)
             except FileNotFoundError as e:
-                return JSONResponse({"error": f"not found: {e}"}, status_code=404)
+                return _error(f"not found: {e}", 404)
             except FileExistsError as e:
-                return JSONResponse({"error": str(e)}, status_code=400)
+                return _error(str(e), 400)
             except (ValueError, KeyError, TypeError) as e:
                 msg = str(e).strip("'") if isinstance(e, KeyError) else str(e)
                 if isinstance(e, KeyError):
                     msg = f"missing field: {msg}"
                 code = 404 if "not found" in msg else 400
-                return JSONResponse({"error": msg}, status_code=code)
+                return _error(msg, code)
 
         return endpoint
+
+    def _error(msg: str, code: int):
+        return JSONResponse({"error": msg}, status_code=code), {"error": msg}
+
+    def _record(request: Request, route: str, body, response, result, ms: float) -> None:
+        """Audit one per-workspace request (runs in a worker thread)."""
+        try:
+            ws = registry.get(request.path_params["workspace"])
+        except Exception:  # noqa: BLE001 - unknown/unusable workspace: nowhere to record
+            return
+        args = {k: v for k, v in request.path_params.items() if k != "workspace"}
+        for key in request.query_params.keys():
+            values = request.query_params.getlist(key)
+            args[key] = values if len(values) > 1 else values[0]
+        if isinstance(body, dict):
+            args.update(body)
+        elif body:
+            args["body"] = body
+        failed = response.status_code >= 400
+        audit_mod.record(
+            ws,
+            source="rest",
+            tool=route,
+            args=args,
+            duration_ms=ms,
+            result=None if failed else result,
+            error=(result or {}).get("error", "error") if failed else None,
+            status=response.status_code,
+        )
 
     def q(request: Request, name: str, default=None):
         return request.query_params.get(name, default)
@@ -240,7 +287,9 @@ def create_app(
             )
 
         def r(path, fn, methods, **kw):
-            return Route(prefix + path, handler(fn, **kw), methods=methods)
+            return Route(
+                prefix + path, handler(fn, route=f"{methods[0]} {path}", **kw), methods=methods
+            )
 
         cid = lambda req: req.path_params["concept_id"]  # noqa: E731
         return [

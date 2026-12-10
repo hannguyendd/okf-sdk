@@ -43,6 +43,7 @@ def build_app(args: argparse.Namespace):
         search_max_chars=settings.embedding_max_chars,
         static_dir=_static_dir(args.static),
         allowed_hosts=_allowed_hosts(args.host),
+        audit=settings.audit,
     )
 
 
