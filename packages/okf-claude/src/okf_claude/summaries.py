@@ -10,6 +10,7 @@ SessionEnd job (at most ``MAX_SUMMARIES_PER_RUN`` per run) and by
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import date, datetime, timezone
 
@@ -198,3 +199,47 @@ def session_memory(
         return episodes.recent_episodes(storage, project=project, limit=recent), []
     raw.sort(key=lambda e: e["timestamp"], reverse=True)
     return raw[: max(recent, 0)], past
+
+
+_DATE_PREFIX = re.compile(r"^(\d{4}-\d{2}-\d{2})")
+
+
+def _episode_day(item: dict) -> date | None:
+    started = item["frontmatter"].get("started")
+    if started:
+        try:
+            when = datetime.fromisoformat(str(started).replace("Z", "+00:00"))
+            return when.astimezone(timezone.utc).date() if when.tzinfo else when.date()
+        except ValueError:
+            pass
+    m = _DATE_PREFIX.match(item["id"].rsplit("/", 1)[-1])
+    if m:
+        try:
+            return date.fromisoformat(m.group(1))
+        except ValueError:
+            return None
+    return None
+
+
+def migrate_flat_episodes(storage: Storage, *, dry_run: bool = False) -> list[tuple[str, str]]:
+    """Move flat ``episodes/*.md`` episodes into their week folders.
+
+    The week comes from ``started``, else from the file name's date; episodes
+    with neither stay put (logged). Bundle-era ``<dir>/episodes/`` is left
+    alone. Running it again moves nothing.
+    """
+    if not storage.is_dir(EPISODE_DIR):
+        return []
+    moved: list[tuple[str, str]] = []
+    for item in episodes.scan_dir(storage, EPISODE_DIR):
+        day = _episode_day(item)
+        if day is None:
+            log(f"migrate-episodes: no date for {item['id']}; left in place")
+            continue
+        folder = weeks.week_folder(day)
+        new_id = f"{EPISODE_DIR}/{folder}/{item['id'].rsplit('/', 1)[-1]}"
+        if not dry_run:
+            operations.move_concept(storage, item["id"], new_id)
+            episodes.ensure_week_dir(storage, folder)
+        moved.append((item["id"], new_id))
+    return moved

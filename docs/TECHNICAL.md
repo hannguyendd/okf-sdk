@@ -153,6 +153,22 @@ Episodes written by okf-claude before the migration stay in `<old-bundle>/episod
 and are still shown at session start. New episodes go to `episodes/` at the
 workspace root.
 
+### Weekly episodes
+
+Episodes are stored per ISO week (Monday–Sunday, UTC):
+`episodes/2026-12-07_2026-12-13/2026-12-10-ab12cd34.md`. An episode's
+`project` is the git repository root of the session's directory (worktrees map
+to the main repo). Once a week is over, the SessionEnd job writes one summary per
+project for it, `episodes/<week>/summary-<repo>-<hash6>.md` (type
+`episode-week`), at most two per session end; a summary is rewritten when its
+week's episodes change. SessionStart shows this week's raw episodes plus the
+last few weekly summaries for the current project (`setup --weeks N`, default 4).
+
+```bash
+okf-claude migrate-episodes -w <ws> --dry-run     # move flat episodes/*.md into week folders
+okf-claude summarize-weeks -w <ws> --all-projects # backfill weekly summaries now
+```
+
 ## Search
 
 Search is semantic: it embeds each folder's `_index.md` listing (which carries
@@ -212,7 +228,7 @@ How the art is generated: [`packages/okf-web/ASSETS_PROMPT.md`](../packages/okf-
     ├── _index.md                generated listing (root; carries the workspace description)
     ├── _log.md                  change log
     ├── welcome.md               a concept
-    ├── episodes/                e.g. Claude Code session episodes
+    ├── episodes/                e.g. Claude Code session episodes, one folder per week
     └── services/                an ordinary directory
         ├── _index.md
         └── payments-api.md

@@ -103,12 +103,20 @@ top-level listing, so the agent can judge whether the memory is relevant) of
 each workspace, guidance, and recent **episodes** from the episodes workspace
 (first `--workspace` unless `--episodes`); SessionEnd
 spawns a detached `claude -p` summarizer that writes an
-`episodes/<date>-<session8>` concept (type `episode`) at the workspace root.
+`episodes/<monday>_<sunday>/<date>-<session8>` concept (type `episode`,
+`project` = git repo root of the session's cwd) at the workspace root, then
+writes up to 2 due **weekly summaries** for that project
+(`episodes/<week>/summary-<slug>`, type `episode-week`; rewritten when stale).
+SessionStart shows this week's raw episodes plus the last `--weeks` (default 4)
+summaries for the current project. `okf-claude summarize-weeks` backfills
+summaries; `okf-claude migrate-episodes` moves old flat episodes into week
+folders (`okf_claude.weeks`, `.projects`, `.summaries`).
 Hooks never fail a session — errors go to `<OKF_HOME>/logs/okf-claude.log`;
 `OKF_CLAUDE_CHILD=1` stops recursion. Prompts live in
 `src/okf_claude/prompts/`. Entry script: `scripts/setup-claude-code.sh`. See
 `docs/superpowers/specs/2026-11-13-okf-claude-code-integration-design.md` and
-`docs/superpowers/specs/2026-11-24-okf-claude-multi-workspace-design.md`.
+`docs/superpowers/specs/2026-11-24-okf-claude-multi-workspace-design.md` and
+`docs/superpowers/specs/2026-12-10-okf-claude-weekly-episodes-design.md`.
 
 **Storage.** All file access in every package goes through the
 `okf_core.Storage` interface (`read_text`/`write_text`/`delete`/`move`/

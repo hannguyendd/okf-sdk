@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
-from okf_claude import episodes, hooks, installer
+from okf_claude import episodes, hooks, installer, projects, summaries
 
 
 def _target_args(p: argparse.ArgumentParser, required: bool) -> None:
@@ -68,6 +69,20 @@ def _parser() -> argparse.ArgumentParser:
     _target_args(end, required=True)
     end.add_argument("--model", default="haiku")
 
+    sw = sub.add_parser("summarize-weeks", help="write missing or stale weekly episode summaries")
+    _target_args(sw, required=True)
+    which = sw.add_mutually_exclusive_group()
+    which.add_argument("--project", help="project path (default: the git root of the current directory)")
+    which.add_argument("--all-projects", action="store_true", help="every project with episodes")
+    sw.add_argument("--max", type=int, default=None, help="at most N weeks per project")
+    sw.add_argument("--force", action="store_true", help="rewrite summaries even if up to date")
+    sw.add_argument("--dry-run", action="store_true", help="list what would be written")
+    sw.add_argument("--model", default="haiku", help="model that writes the summaries")
+
+    mig = sub.add_parser("migrate-episodes", help="move flat episodes into weekly folders")
+    _target_args(mig, required=True)
+    mig.add_argument("--dry-run", action="store_true", help="list moves without moving")
+
     ep = sub.add_parser("episode", help="summarize a transcript into an episode (used by session-end)")
     _target_args(ep, required=True)
     ep.add_argument("--transcript", required=True)
@@ -118,6 +133,35 @@ def main(argv: list[str] | None = None) -> None:
                 weeks=args.weeks,
             ))
         raise SystemExit(hooks.session_end(args.workspace, model=args.model))
+
+    if args.command in ("summarize-weeks", "migrate-episodes"):
+        try:
+            storage = episodes.workspace_storage(args.workspace)
+        except Exception as exc:
+            print(f"okf-claude {args.command}: {exc}", file=sys.stderr)
+            raise SystemExit(1) from exc
+        if args.command == "migrate-episodes":
+            moves = summaries.migrate_flat_episodes(storage, dry_run=args.dry_run)
+            prefix = "would move " if args.dry_run else ""
+            for old, new in moves:
+                print(f"{prefix}{old} -> {new}")
+            verb = "would move" if args.dry_run else "moved"
+            print(f"{verb} {len(moves)} episode{'s' if len(moves) != 1 else ''}")
+            return
+        if args.all_projects:
+            targets = summaries.projects_in(storage)
+        else:
+            targets = [projects.project_root(args.project or os.getcwd())]
+        model = args.model
+        for project in targets:
+            for r in summaries.summarize_due(
+                storage, project,
+                summarize=lambda text: summaries.summarize_week_with_claude(text, model=model),
+                limit=args.max, force=args.force, dry_run=args.dry_run,
+            ):
+                err = f": {r['error']}" if r.get("error") else ""
+                print(f"{r['action']} {r['concept_id']}{err}")
+        return
 
     if args.command == "episode":
         raise SystemExit(hooks.episode(

@@ -185,3 +185,37 @@ def test_session_memory_weeks_zero_and_foreign_folders(storage):
     assert past == [] and [e["title"] for e in raw] == ["a"]  # weeks=0: raw episodes as before
     raw, past = summaries.session_memory(storage, project="/p", weeks=4)
     assert [s["id"] for s in past] == [summaries.summary_id(W49, "/p")]
+
+
+def _flat(storage, name, started=None, type_="episode"):
+    st = f"started: '{started}'\n" if started else ""
+    storage.write_text(
+        f"episodes/{name}.md",
+        f"---\ntype: {type_}\ntitle: {name}\nproject: /p\n{st}timestamp: '2026-11-20T00:00:00Z'\n---\nx\n",
+    )
+
+
+def test_migrate_flat_episodes_moves_by_started_and_is_idempotent(storage):
+    _flat(storage, "2026-11-13-a", started="2026-11-16T01:00:00+07:00")  # Sunday 18:00 UTC
+    _flat(storage, "2026-11-05-b")
+    _flat(storage, "notes-c")  # no date anywhere → skipped
+    _flat(storage, "2026-11-05-n", type_="note")
+    storage.write_text("episodes/notes/x.md", "---\ntype: episode\n---\nx\n")
+    moved = summaries.migrate_flat_episodes(storage)
+    assert sorted(moved) == [
+        ("episodes/2026-11-05-b", "episodes/2026-11-02_2026-11-08/2026-11-05-b"),
+        ("episodes/2026-11-13-a", "episodes/2026-11-09_2026-11-15/2026-11-13-a"),
+    ]
+    doc = OKFDocument.parse(storage.read_text("episodes/2026-11-09_2026-11-15/2026-11-13-a.md"))
+    assert doc.frontmatter["timestamp"] == "2026-11-20T00:00:00Z"
+    idx = OKFDocument.parse(storage.read_text("episodes/2026-11-02_2026-11-08/_index.md"))
+    assert idx.frontmatter["description"].startswith("Claude Code sessions in 2026-W45")
+    assert storage.exists("episodes/notes-c.md") and storage.exists("episodes/2026-11-05-n.md")
+    assert summaries.migrate_flat_episodes(storage) == []
+
+
+def test_migrate_dry_run_moves_nothing(storage):
+    _flat(storage, "2026-11-05-b")
+    assert summaries.migrate_flat_episodes(storage, dry_run=True) == [
+        ("episodes/2026-11-05-b", "episodes/2026-11-02_2026-11-08/2026-11-05-b")]
+    assert storage.exists("episodes/2026-11-05-b.md")
