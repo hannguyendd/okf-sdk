@@ -45,6 +45,7 @@ class InstallConfig:
     scope: str = "local"
     model: str = "haiku"
     recent: int = 5
+    weeks: int = 4
     server_env: dict[str, str] = field(default_factory=dict)
     claude_bin: str = "claude"
     home: Path = field(default_factory=Path.home)
@@ -93,7 +94,7 @@ def hook_command(cfg: InstallConfig, event: str, okf_claude: str | None = None) 
             args += ["--workspace", ws]
         if len(cfg.workspaces) > 1:
             args += ["--episodes", cfg.episodes_workspace]
-        args += ["--recent", str(cfg.recent)]
+        args += ["--recent", str(cfg.recent), "--weeks", str(cfg.weeks)]
     else:
         args += ["--workspace", cfg.episodes_workspace, "--model", cfg.model]
     return shlex.join(args)

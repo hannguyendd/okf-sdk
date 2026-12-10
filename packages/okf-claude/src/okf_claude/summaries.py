@@ -159,3 +159,42 @@ def projects_in(storage: Storage) -> list[str]:
             if e["project"]:
                 found.add(str(e["project"]))
     return sorted(found)
+
+
+def session_memory(
+    storage: Storage, *, project: str | None, recent: int = 5, weeks: int = 4
+) -> tuple[list[dict], list[dict]]:
+    """What SessionStart shows: ``(raw_episodes, week_summaries)``, newest first.
+
+    Summaries: up to ``weeks`` of ``project``'s weekly summaries. Raw episodes:
+    ``project``'s episodes from weeks without an up-to-date summary (normally
+    this week, and last week until its summary is written) plus unmigrated
+    flat ones, capped at ``recent``. A project with neither falls back to the
+    newest episodes of any project; ``weeks <= 0`` keeps the behaviour from
+    before weekly summaries (newest raw episodes of the project).
+    """
+    if not project or weeks <= 0:
+        return episodes.recent_episodes(storage, project=project, limit=recent), []
+    flat = [e for e in episodes.flat_episodes(storage) if e["project"] == project]
+    raw: list[dict] = []
+    past: list[dict] = []
+    for folder in episodes.week_dirs(storage):  # newest first
+        # Older folders can only add older episodes and older summaries.
+        if len(past) >= weeks and len(raw) >= recent:
+            break
+        try:
+            eps = _project_episodes(storage, folder, project)
+            if not eps:
+                continue
+            summary = week_summary(storage, folder, project)
+            if summary is not None and len(past) < weeks:
+                past.append(summary)
+            if is_stale(summary, eps):
+                raw.extend(eps)
+        except Exception as exc:
+            log(f"session memory: skipping {folder}: {exc}")
+    raw.extend(flat)
+    if not raw and not past:
+        return episodes.recent_episodes(storage, project=project, limit=recent), []
+    raw.sort(key=lambda e: e["timestamp"], reverse=True)
+    return raw[: max(recent, 0)], past

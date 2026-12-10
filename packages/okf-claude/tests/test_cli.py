@@ -54,3 +54,11 @@ def test_stale_bundle_hook_arg_exits_zero_and_logs(okf_home):
     assert e.value.code == 0
     log = episodes.log_path().read_text()
     assert "re-run okf-claude setup" in log and "--bundle" in log
+
+
+def test_setup_passes_weeks_to_hook(tmp_path, okf_home, monkeypatch):
+    monkeypatch.setattr(installer, "_bin", lambda name: f"/venv/bin/{name}")
+    project = tmp_path / "proj"
+    cli.main(["setup", "-w", "team", "--project", str(project), "--no-mcp", "--weeks", "2"])
+    settings = json.loads((project / ".claude" / "settings.local.json").read_text())
+    assert "--weeks 2" in settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]

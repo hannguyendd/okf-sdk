@@ -102,6 +102,33 @@ def _overview_text(view: WorkspaceView, *, heading: str, budget: int) -> str:
     return "\n".join(lines)
 
 
+def _preview(body: str, prefix: str) -> str:
+    body = body.strip()
+    if len(body) > BODY_PREVIEW_CHARS:
+        body = body[:BODY_PREVIEW_CHARS].rstrip() + (
+            f"\n\n[... truncated; `{prefix}get` for the rest]"
+        )
+    return body
+
+
+def _weeks_text(weeks: list[dict], *, workspace: str, prefix: str, multi: bool) -> str:
+    if not weeks:
+        return ""
+    where = f" in `{workspace}`" if multi else ""
+    lines = ["", "", f"## Past weeks{where} (newest first)", ""]
+    for s in weeks:
+        fm = s["frontmatter"]
+        desc = f" — {s['description']}" if s["description"] else ""
+        lines.append(
+            f"- `{s['id']}` ({fm.get('week_start', '')}–{fm.get('week_end', '')}) "
+            f"**{s['title']}**{desc}"
+        )
+    body = _preview(weeks[0]["body"], prefix)
+    if body:
+        lines += ["", f"### Last week: {weeks[0]['title']}", "", body]
+    return "\n".join(lines)
+
+
 def _recent_text(recent: list[dict], *, workspace: str, prefix: str, multi: bool) -> str:
     if not recent:
         return ""
@@ -122,7 +149,10 @@ def _recent_text(recent: list[dict], *, workspace: str, prefix: str, multi: bool
 
 
 def build_context(
-    views: list[WorkspaceView], recent: list[dict], episodes_workspace: str | None = None
+    views: list[WorkspaceView],
+    recent: list[dict],
+    episodes_workspace: str | None = None,
+    weeks: list[dict] | None = None,
 ) -> str:
     """The SessionStart context: overviews, usage guidance, recent episodes."""
     multi = len(views) > 1
@@ -166,7 +196,8 @@ def build_context(
         .replace("{{episodes}}", f"`{ep_view.workspace}`")
         .replace(
             "{{recent}}",
-            _recent_text(recent, workspace=ep_view.workspace, prefix=ep_view.prefix, multi=multi),
+            _recent_text(recent, workspace=ep_view.workspace, prefix=ep_view.prefix, multi=multi)
+            + _weeks_text(weeks or [], workspace=ep_view.workspace, prefix=ep_view.prefix, multi=multi),
         )
         .rstrip()
         + "\n"
@@ -187,6 +218,7 @@ def session_start(
     *,
     episodes_workspace: str | None = None,
     recent: int = 5,
+    weeks: int = 4,
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
 ) -> int:
@@ -204,15 +236,20 @@ def session_start(
         views = [_view(ws, server) for ws, server in servers.items()]
         ep_ws = episodes_workspace if episodes_workspace in servers else views[0].workspace
         items: list[dict] = []
+        past: list[dict] = []
         try:
             storage = episodes.workspace_storage(ep_ws)
-            items = episodes.recent_episodes(storage, project=event.get("cwd"), limit=recent)
+            cwd = event.get("cwd")
+            project = projects.project_root(cwd) if cwd else None
+            items, past = summaries.session_memory(
+                storage, project=project, recent=recent, weeks=weeks
+            )
         except Exception as exc:
             log(f"session-start: could not read episodes: {exc}")
         output = {
             "hookSpecificOutput": {
                 "hookEventName": "SessionStart",
-                "additionalContext": build_context(views, items, ep_ws),
+                "additionalContext": build_context(views, items, ep_ws, past),
             }
         }
         stdout.write(json.dumps(output))

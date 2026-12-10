@@ -45,6 +45,8 @@ def _parser() -> argparse.ArgumentParser:
     setup.add_argument("--model", default="haiku", help="model that writes episode summaries")
     setup.add_argument("--recent", type=int, default=5,
                        help="recent episodes loaded at session start (0 disables)")
+    setup.add_argument("--weeks", type=int, default=4,
+                       help="weekly summaries loaded at session start (0 disables)")
     setup.add_argument("--server-env", action="append", default=[], metavar="KEY=VALUE",
                        help="extra env for the MCP server, e.g. OKF_EMBEDDING_URL=... (repeatable)")
     setup.add_argument("--no-create", action="store_true",
@@ -61,6 +63,7 @@ def _parser() -> argparse.ArgumentParser:
     start = hook_sub.add_parser("session-start")
     _workspaces_args(start)
     start.add_argument("--recent", type=int, default=5)
+    start.add_argument("--weeks", type=int, default=4)
     end = hook_sub.add_parser("session-end")
     _target_args(end, required=True)
     end.add_argument("--model", default="haiku")
@@ -90,7 +93,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             cfg = installer.InstallConfig(
                 project=args.project, workspaces=args.workspaces, episodes=args.episodes,
-                scope=args.scope, model=args.model, recent=args.recent,
+                scope=args.scope, model=args.model, recent=args.recent, weeks=args.weeks,
                 server_env=_env_pairs(args.server_env),
             )
             done = installer.install(cfg, create=not args.no_create, mcp=not args.no_mcp)
@@ -112,6 +115,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.event == "session-start":
             raise SystemExit(hooks.session_start(
                 args.workspaces, episodes_workspace=args.episodes, recent=args.recent,
+                weeks=args.weeks,
             ))
         raise SystemExit(hooks.session_end(args.workspace, model=args.model))
 

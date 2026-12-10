@@ -129,3 +129,59 @@ def test_summarize_week_with_claude_fills_prompt(okf_home, monkeypatch):
     s = summaries.summarize_week_with_claude("EPISODES", model="sonnet")
     assert s.title == "T" and "EPISODES" in seen["input"] and "{{episodes}}" not in seen["input"]
     assert seen["env"][episodes.CHILD_ENV] == "1"
+
+
+def _summarize_week(storage, folder, project):
+    eps = summaries._project_episodes(storage, folder, project)
+    summaries.write_week_summary(storage, folder, project, eps, Summary(f"S {folder[:10]}", "SD", "sum body"))
+
+
+def test_session_memory_this_week_raw_plus_past_summaries(storage):
+    for w in ["2026-11-16_2026-11-22", "2026-11-23_2026-11-29", W49]:
+        _ep(storage, w, "a", "/p", f"{w[:10]}T01:00:00Z")
+        _summarize_week(storage, w, "/p")
+    _ep(storage, "2026-12-07_2026-12-13", "now", "/p", "2026-12-08T00:00:00Z")
+    _ep(storage, W49, "q", "/q", "2026-12-01T00:00:00Z")
+    _summarize_week(storage, W49, "/q")
+    raw, past = summaries.session_memory(storage, project="/p", recent=5, weeks=2)
+    assert [e["id"] for e in raw] == ["episodes/2026-12-07_2026-12-13/now"]
+    assert [s["frontmatter"]["week_start"] for s in past] == ["2026-11-30", "2026-11-23"]
+    assert all(s["project"] == "/p" for s in past)
+
+
+def test_session_memory_unsummarized_week_and_flat_count_as_raw(storage):
+    _ep(storage, W49, "a", "/p", "2026-12-01T00:00:00Z")
+    _ep(storage, W49, "b", "/p", "2026-12-02T00:00:00Z")
+    storage.write_text("episodes/2026-11-01-flat.md",
+                       "---\ntype: episode\ntitle: flat\nproject: /p\ntimestamp: '2026-11-01T00:00:00Z'\n---\nx\n")
+    raw, past = summaries.session_memory(storage, project="/p", recent=2, weeks=4)
+    assert [e["title"] for e in raw] == ["b", "a"] and past == []
+    raw, _ = summaries.session_memory(storage, project="/p", recent=5, weeks=4)
+    assert [e["title"] for e in raw] == ["b", "a", "flat"]
+
+
+def test_session_memory_stale_week_shows_raw_and_summary(storage):
+    _ep(storage, W49, "a", "/p", "2026-12-01T00:00:00Z")
+    _summarize_week(storage, W49, "/p")
+    _ep(storage, W49, "b", "/p", "2026-12-02T00:00:00Z")
+    raw, past = summaries.session_memory(storage, project="/p")
+    assert [e["title"] for e in raw] == ["b", "a"] and len(past) == 1
+
+
+def test_session_memory_falls_back_without_project_history(storage):
+    _ep(storage, W49, "q", "/q", "2026-12-01T00:00:00Z")
+    _summarize_week(storage, W49, "/q")
+    raw, past = summaries.session_memory(storage, project="/p")
+    assert [e["title"] for e in raw] == ["q"] and past == []
+    raw, past = summaries.session_memory(storage, project=None)
+    assert [e["title"] for e in raw] == ["q"] and past == []
+
+
+def test_session_memory_weeks_zero_and_foreign_folders(storage):
+    _ep(storage, W49, "a", "/p", "2026-12-01T00:00:00Z")
+    _summarize_week(storage, W49, "/p")
+    storage.write_text("episodes/notes/x.md", "---\ntype: episode-week\nproject: /p\n---\nx\n")
+    raw, past = summaries.session_memory(storage, project="/p", weeks=0)
+    assert past == [] and [e["title"] for e in raw] == ["a"]  # weeks=0: raw episodes as before
+    raw, past = summaries.session_memory(storage, project="/p", weeks=4)
+    assert [s["id"] for s in past] == [summaries.summary_id(W49, "/p")]

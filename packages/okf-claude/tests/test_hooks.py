@@ -265,3 +265,34 @@ def test_week_summary_failure_does_not_fail_episode(storage, transcript_file):
         summarize=lambda t: Summary("S", "", "b"), summarize_week=boom, today=date(2026, 12, 10))
     assert r["action"] == "created"
     assert "weekly down" in episodes.log_path().read_text()
+
+
+def test_session_start_renders_past_weeks(storage):
+    from okf_claude import summaries
+
+    storage.write_text(
+        "episodes/2026-11-30_2026-12-06/a.md",
+        "---\ntype: episode\ntitle: A\nproject: /p\ntimestamp: '2026-12-01T00:00:00Z'\n---\nx\n",
+    )
+    eps = summaries._project_episodes(storage, "2026-11-30_2026-12-06", "/p")
+    summaries.write_week_summary(storage, "2026-11-30_2026-12-06", "/p", eps,
+                                 Summary("W", "Week desc", "## Themes\nweekly body"))
+    _, out = _start({"cwd": "/p"}, weeks=4)
+    ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    assert "## Past weeks (newest first)" in ctx
+    assert "(2026-11-30–2026-12-06) **W** — Week desc" in ctx and "weekly body" in ctx
+    assert "summary-*" in ctx
+    _, out = _start({"cwd": "/p"}, weeks=0)
+    assert "Past weeks" not in json.loads(out)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_session_start_cli_accepts_old_command_without_weeks(storage, capsys, monkeypatch):
+    from okf_claude import cli
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("{}"))
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["hook", "session-start", "--workspace", "team", "--recent", "5"])
+    assert exc.value.code == 0
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["hook", "session-start", "--workspace", "team", "--recent", "5", "--weeks", "2"])
+    assert exc.value.code == 0
