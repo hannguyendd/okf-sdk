@@ -49,10 +49,34 @@ def workspace_storage(workspace: str) -> Storage:
     return WorkspaceRegistry().get(workspace).storage
 
 
-def episode_id(session_id: str, started: datetime | None) -> str:
+def legacy_episode_id(session_id: str, started: datetime | None) -> str:
+    """The flat id episodes had before week folders: ``episodes/<date>-<short>``."""
     day = (started or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
     short = re.sub(r"[^A-Za-z0-9]", "", session_id)[:8] or "session"
     return f"{EPISODE_DIR}/{day.isoformat()}-{short}"
+
+
+def episode_id(session_id: str, started: datetime | None) -> str:
+    """``episodes/<monday>_<sunday>/<date>-<short>`` for the session's UTC start."""
+    when = (started or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    flat = legacy_episode_id(session_id, when)
+    return f"{EPISODE_DIR}/{weeks.week_folder(when)}/{flat.split('/', 1)[1]}"
+
+
+def ensure_week_dir(storage: Storage, folder: str) -> None:
+    """Give ``episodes/<folder>`` its week description unless it has one already."""
+    bounds = weeks.parse_week_folder(folder)
+    if bounds is None:
+        return
+    key = f"{EPISODE_DIR}/{folder}/_index.md"
+    try:
+        if storage.exists(key):
+            fm = OKFDocument.parse(storage.read_text(key)).frontmatter or {}
+            if str(fm.get("description") or "").strip():
+                return  # authored already (synthesized captions are not stored)
+        operations.describe_directory(storage, f"{EPISODE_DIR}/{folder}", weeks.week_description(bounds[0]))
+    except Exception as exc:
+        log(f"could not describe episodes/{folder}: {exc}")
 
 
 def prompt_text(name: str) -> str:
@@ -150,8 +174,10 @@ def write_episode(
         frontmatter["started"] = started.astimezone(timezone.utc).isoformat()
     if reason:
         frontmatter["end_reason"] = reason
-    if storage.exists(f"{concept_id}.md"):
-        return operations.patch_concept(storage, concept_id, frontmatter, summary.body)
+    legacy_id = legacy_episode_id(session_id, started)
+    for existing in (legacy_id, concept_id):
+        if storage.exists(f"{existing}.md"):
+            return operations.patch_concept(storage, existing, frontmatter, summary.body)
     first = not storage.is_dir(EPISODE_DIR)
     result = operations.add_concept(storage, concept_id, frontmatter, summary.body)
     if first:
@@ -159,6 +185,7 @@ def write_episode(
             operations.describe_directory(storage, EPISODE_DIR, EPISODE_DIR_DESCRIPTION)
         except ValueError:
             pass  # cosmetic; the synthesized description is an acceptable fallback
+    ensure_week_dir(storage, concept_id.split("/")[1])
     return result
 
 

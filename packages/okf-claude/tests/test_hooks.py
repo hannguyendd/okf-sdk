@@ -27,7 +27,7 @@ def test_session_start_lists_recent_episodes(storage):
                            session_id="abc12345", project="/p", started=datetime(2026, 11, 13, tzinfo=timezone.utc))
     _, out = _start({"cwd": "/p"})
     ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
-    assert "`episodes/2026-11-13-abc12345`" in ctx and "**Fix search** — Fixed dims" in ctx
+    assert "`episodes/2026-11-09_2026-11-15/2026-11-13-abc12345`" in ctx and "**Fix search** — Fixed dims" in ctx
     assert "### Last session: Fix search" in ctx and "## Goal\nfix" in ctx
 
 
@@ -70,9 +70,9 @@ def test_write_episode_from_transcript(storage, transcript_file):
 
     r = hooks.write_episode_from_transcript("team", transcript_path=str(transcript_file),
                                             session_id="deadbeef99", cwd="/p", summarize=summarize)
-    assert r["concept_id"] == "episodes/2026-11-13-deadbeef"
+    assert r["concept_id"] == "episodes/2026-11-09_2026-11-15/2026-11-13-deadbeef"
     assert "Make it safe by default" in seen[0]
-    assert "created episodes/2026-11-13-deadbeef in team" in episodes.log_path().read_text()
+    assert "created episodes/2026-11-09_2026-11-15/2026-11-13-deadbeef in team" in episodes.log_path().read_text()
 
 
 def test_write_episode_skips_short_sessions(storage, tmp_path):
@@ -193,3 +193,19 @@ def test_session_start_cli_accepts_repeated_workspace(storage, capsys, monkeypat
         cli.main(["hook", "session-start", "-w", "team", "-w", "other", "--episodes", "team"])
     assert exc.value.code == 0
     assert "okf-other" in capsys.readouterr().out
+
+
+def test_write_episode_records_git_root_as_project(storage, transcript_file, tmp_path):
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        pytest.skip("git not installed")
+    repo = (tmp_path / "repo").resolve()
+    (repo / "sub").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    r = hooks.write_episode_from_transcript("team", transcript_path=str(transcript_file),
+                                            session_id="deadbeef99", cwd=str(repo / "sub"),
+                                            summarize=lambda t: Summary("T", "", "b"))
+    doc = storage.read_text(r["concept_id"] + ".md")
+    assert f"project: {repo}\n" in doc

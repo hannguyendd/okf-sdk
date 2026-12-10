@@ -25,7 +25,7 @@ from typing import Callable, TextIO
 from okf_core import INDEX_FILENAME, OKFDocument, Storage
 
 
-from okf_claude import episodes, transcript
+from okf_claude import episodes, projects, transcript
 from okf_claude.episodes import CHILD_ENV, Summary, log
 from okf_claude.servers import SERVER_NAME, dedupe, server_names, tool_prefix
 
@@ -294,7 +294,7 @@ def write_episode_from_transcript(
         storage,
         summary,
         session_id=session_id,
-        project=cwd,
+        project=projects.project_root(cwd) if cwd else None,
         started=transcript.started_at(turns),
         reason=reason,
     )
