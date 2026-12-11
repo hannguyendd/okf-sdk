@@ -41,10 +41,13 @@ class BackendSettings(BaseSettings):
     # Semantic search. Vectors live in ``<workspace>/.okf/vectors.db``.
     # ``http`` (default): set ``embedding_url`` (an OpenAI-compatible base URL
     # including any ``/v1`` prefix) and ``embedding_model``, else search is off.
-    # ``local``: an in-process fastembed model (needs ``okf-backend[local]``);
-    # ``embedding_model`` defaults to DEFAULT_LOCAL_MODEL, downloaded into
-    # ``embedding_cache_dir`` (default ``<OKF_HOME>/models``); the url is ignored.
+    # ``local``: an in-process fastembed model (needs ``okf-backend[local]``),
+    # ``embedding_local_model`` (default DEFAULT_LOCAL_MODEL), downloaded into
+    # ``embedding_cache_dir`` (default ``<OKF_HOME>/models``). The url and
+    # ``embedding_model`` (a server's model name) are ignored, so flipping the
+    # provider never feeds an LM Studio/Ollama name to fastembed.
     embedding_provider: Literal["http", "local"] = "http"
+    embedding_local_model: str | None = None
     embedding_cache_dir: Path | None = None
     embedding_url: str | None = None
     embedding_model: str | None = None
@@ -65,8 +68,10 @@ class BackendSettings(BaseSettings):
         off (``http`` without both url and model)."""
         if self.embedding_provider == "local":
             return LocalEmbeddingConfig(
-                model=self.embedding_model or DEFAULT_LOCAL_MODEL,
-                cache_dir=str(self.embedding_cache_dir or okf_home() / "models"),
+                model=self.embedding_local_model or DEFAULT_LOCAL_MODEL,
+                cache_dir=str(
+                    (self.embedding_cache_dir or okf_home() / "models").expanduser()
+                ),
             )
         if self.embedding_url and self.embedding_model:
             return EmbeddingConfig(

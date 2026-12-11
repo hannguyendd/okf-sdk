@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -103,13 +104,18 @@ def embed_texts(
 # Loaded local models, one per (model, cache_dir) for the life of the process.
 _MODELS: dict[tuple[str, str | None], object] = {}
 _MODELS_LOCK = threading.Lock()
+# A failed load (e.g. offline: fastembed retries for ~40 s before giving up) is
+# remembered this long, so searches meanwhile fail fast instead of each waiting.
+LOAD_RETRY_SECONDS = 60.0
+_FAILED: dict[tuple[str, str | None], tuple[float, EmbeddingError]] = {}
 
 
 def load_local_model(config: LocalEmbeddingConfig):
     """The fastembed ``TextEmbedding`` for ``config``, loading (and downloading) it once.
 
     Raises :class:`EmbeddingError` when the extra is missing or the model cannot
-    be downloaded or loaded; a failed load is not cached, so a later call retries.
+    be downloaded or loaded; after a failed load the same error is raised without
+    a new attempt for ``LOAD_RETRY_SECONDS``, then the next call retries.
     """
     key = (config.model, config.cache_dir)
     model = _MODELS.get(key)
@@ -119,6 +125,9 @@ def load_local_model(config: LocalEmbeddingConfig):
         model = _MODELS.get(key)
         if model is not None:
             return model
+        failed = _FAILED.get(key)
+        if failed is not None and time.monotonic() < failed[0]:
+            raise failed[1]
         try:
             from fastembed import TextEmbedding
         except ImportError as exc:
@@ -126,9 +135,16 @@ def load_local_model(config: LocalEmbeddingConfig):
         try:
             model = TextEmbedding(model_name=config.model, cache_dir=config.cache_dir)
         except Exception as exc:  # noqa: BLE001 - download/IO/unknown-model errors vary
-            raise EmbeddingError(
-                f"could not load local embedding model {config.model!r}: {exc}"
-            ) from exc
+            error = EmbeddingError(
+                f"could not load local embedding model {config.model!r}: {exc}."
+                " If it was never downloaded, check the network connection (or"
+                " HF_ENDPOINT) and pre-fetch it with okf-embed-download; if the"
+                " name is wrong, fix or unset OKF_EMBEDDING_LOCAL_MODEL"
+            )
+            error.__cause__ = exc
+            _FAILED[key] = (time.monotonic() + LOAD_RETRY_SECONDS, error)
+            raise error
+        _FAILED.pop(key, None)
         _MODELS[key] = model
         return model
 

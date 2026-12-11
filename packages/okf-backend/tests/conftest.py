@@ -48,5 +48,5 @@ def fake_fastembed(monkeypatch):
 @pytest.fixture(autouse=True)
 def _fresh_model_cache(monkeypatch):
     """Each test starts with no locally loaded embedding models."""
-    if hasattr(embeddings, "_MODELS"):
-        monkeypatch.setattr(embeddings, "_MODELS", {})
+    monkeypatch.setattr(embeddings, "_MODELS", {})
+    monkeypatch.setattr(embeddings, "_FAILED", {})

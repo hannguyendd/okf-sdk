@@ -1,7 +1,7 @@
 """``okf-embed-download``: fetch the local embedding model ahead of the first search.
 
 Uses the same settings as search (``OKF_EMBEDDING_PROVIDER=local``,
-``OKF_EMBEDDING_MODEL``, ``OKF_EMBEDDING_CACHE_DIR``), loads the model into the
+``OKF_EMBEDDING_LOCAL_MODEL``, ``OKF_EMBEDDING_CACHE_DIR``), loads the model into the
 cache and embeds one word to prove it works.
 """
 
@@ -17,7 +17,7 @@ from okf_backend.settings import BackendSettings
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="okf-embed-download", description=__doc__)
-    p.add_argument("--model", help="model to fetch instead of OKF_EMBEDDING_MODEL")
+    p.add_argument("--model", help="model to fetch instead of OKF_EMBEDDING_LOCAL_MODEL")
     args = p.parse_args(argv)
 
     config = BackendSettings().embedding_config()

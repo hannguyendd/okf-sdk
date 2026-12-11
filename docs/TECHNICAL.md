@@ -73,7 +73,8 @@ Environment:
 |---|---|---|
 | `OKF_HOME` | `~/.okf` | where workspaces live |
 | `OKF_EMBEDDING_PROVIDER` | `http` | `local` runs a built-in model in-process (see [Search](#search)) |
-| `OKF_EMBEDDING_URL` / `OKF_EMBEDDING_MODEL` | unset | an OpenAI-compatible embeddings server; enables search (with `local`, only the model, default `BAAI/bge-small-en-v1.5`) |
+| `OKF_EMBEDDING_URL` / `OKF_EMBEDDING_MODEL` | unset | an OpenAI-compatible embeddings server; enables search (both ignored with `local`) |
+| `OKF_EMBEDDING_LOCAL_MODEL` | `BAAI/bge-small-en-v1.5` | the `local` provider's fastembed model |
 | `OKF_EMBEDDING_CACHE_DIR` | `<OKF_HOME>/models` | where the `local` model is downloaded |
 | `OKF_AUDIT` | on | `0`/`false` stops recording the audit trail |
 
@@ -195,13 +196,17 @@ uv run okf-embed-download                # fetch the model now (else: on the fir
 ```
 
 The default model is `BAAI/bge-small-en-v1.5` (English, 384 dimensions, ~130 MB);
-for other languages try `OKF_EMBEDDING_MODEL=intfloat/multilingual-e5-small`.
+for other languages try `OKF_EMBEDDING_LOCAL_MODEL=intfloat/multilingual-e5-small`.
+`OKF_EMBEDDING_URL` and `OKF_EMBEDDING_MODEL` (a server's names) are ignored, so
+an existing server setup can stay in place.
 Models are cached in `OKF_EMBEDDING_CACHE_DIR` (default `<OKF_HOME>/models`).
 These models read about 512 tokens, so text past ~2000 characters of an
 `_index.md` is ignored; lower `OKF_EMBEDDING_MAX_CHARS` to match. Each process
 loads its own copy (~100–500 MB of RAM): with one `okf-mcp` per workspace, that
 is one copy per workspace. Switching provider or model rebuilds the vectors on
-the next search. A plain `uv sync` removes the extra again.
+the next search. If a model was never downloaded and the network is down, the
+first search fails after fastembed's retries (~40 s); further searches fail
+fast for a minute before trying again. A plain `uv sync` removes the extra again.
 
 ## Audit trail
 

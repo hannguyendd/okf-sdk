@@ -140,9 +140,10 @@ settings in `~/.okf/.env` to configure every server once.
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `OKF_EMBEDDING_PROVIDER` | `local`: built-in in-process model, no server (needs the `okf-backend[local]` extra: `uv sync --all-packages --extra local`; pre-fetch with `okf-embed-download`). `URL` is then ignored | `http` |
+| `OKF_EMBEDDING_PROVIDER` | `local`: built-in in-process model, no server (needs the `okf-backend[local]` extra: `uv sync --all-packages --extra local`; pre-fetch with `okf-embed-download`). `URL` and `MODEL` are then ignored | `http` |
 | `OKF_EMBEDDING_URL` | Base URL incl. any `/v1` prefix; `/embeddings` is appended (e.g. Ollama: `http://localhost:11434/v1`) | unset (search errors) |
-| `OKF_EMBEDDING_MODEL` | Model name sent to the server (or the local model) | unset (search errors); local: `BAAI/bge-small-en-v1.5` |
+| `OKF_EMBEDDING_MODEL` | Model name sent to the server (ignored by `local`) | unset (search errors) |
+| `OKF_EMBEDDING_LOCAL_MODEL` | fastembed model for `local` | `BAAI/bge-small-en-v1.5` |
 | `OKF_EMBEDDING_CACHE_DIR` | Where the local model is downloaded | `<OKF_HOME>/models` |
 | `OKF_EMBEDDING_API_KEY` | Bearer token, if the server wants one | none |
 | `OKF_EMBEDDING_MAX_CHARS` | Max characters of an `_index.md` sent to the model | `6000` |

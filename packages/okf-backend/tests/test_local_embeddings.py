@@ -78,12 +78,28 @@ def test_load_failure_becomes_embedding_error(fake_fastembed, exc):
     assert str(exc) in str(info.value)
 
 
-def test_failed_load_is_not_cached(fake_fastembed):
+def test_failed_load_fails_fast_then_retries_after_cooldown(fake_fastembed, monkeypatch):
+    from okf_backend import embeddings
+
+    now = [1000.0]
+    monkeypatch.setattr(embeddings.time, "monotonic", lambda: now[0])
     fake_fastembed.raise_on_init = OSError("offline")
     with pytest.raises(EmbeddingError):
         embed_local(["x"], LocalEmbeddingConfig())
+    with pytest.raises(EmbeddingError, match="offline"):  # within cooldown: no new attempt
+        embed_local(["x"], LocalEmbeddingConfig())
+    assert len(fake_fastembed.calls) == 1
+    now[0] += embeddings.LOAD_RETRY_SECONDS + 1
     assert len(embed_local(["x"], LocalEmbeddingConfig())) == 1
     assert len(fake_fastembed.calls) == 2
+
+
+def test_load_failure_hints_at_network_and_pre_fetch(fake_fastembed):
+    fake_fastembed.raise_on_init = ValueError("Could not load model X from any source.")
+    with pytest.raises(EmbeddingError, match="okf-embed-download") as info:
+        embed_local(["x"], LocalEmbeddingConfig())
+    assert "network" in str(info.value)
+    assert "OKF_EMBEDDING_LOCAL_MODEL" in str(info.value)
 
 
 def test_embedder_for_dispatches(fake_fastembed):

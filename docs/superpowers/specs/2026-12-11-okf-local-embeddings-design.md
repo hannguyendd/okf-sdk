@@ -1,6 +1,6 @@
 # OKF built-in local embeddings — design
 
-Date: 2026-12-11 · Status: draft, awaiting approval · Size: small change
+Date: 2026-12-11 · Status: approved, implemented · Size: small change
 
 ## Intent
 
@@ -43,7 +43,9 @@ Opt-in vs default: the user chose **opt-in**.
   the `uv sync` command.
 - **Settings** (`BackendSettings`, same env > `./.env` > `<OKF_HOME>/.env`):
   - `OKF_EMBEDDING_PROVIDER` = `http` (default) | `local`.
-  - With `local`: `OKF_EMBEDDING_MODEL` optional, default
+  - With `local`: `OKF_EMBEDDING_LOCAL_MODEL` optional (`OKF_EMBEDDING_MODEL`
+    is ignored — amended after review: a leftover server model name broke the
+    switch), default
     `BAAI/bge-small-en-v1.5`; `OKF_EMBEDDING_URL` ignored.
     Model cache dir `OKF_EMBEDDING_CACHE_DIR`, default
     `<OKF_HOME>/models`.
