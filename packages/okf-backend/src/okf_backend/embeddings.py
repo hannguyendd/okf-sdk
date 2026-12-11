@@ -1,11 +1,25 @@
-"""Client for an OpenAI-compatible ``/embeddings`` endpoint (e.g. a local server)."""
+"""Embedding providers for semantic search.
+
+Two providers: ``http`` posts to an OpenAI-compatible ``/embeddings`` endpoint
+(e.g. Ollama or LM Studio); ``local`` runs a fastembed (ONNX) model in-process,
+downloaded on first use. ``local`` needs the optional ``okf-backend[local]``
+extra; fastembed is imported only when a local model is first loaded.
+"""
 
 from __future__ import annotations
 
 import math
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import httpx
+
+DEFAULT_LOCAL_MODEL = "BAAI/bge-small-en-v1.5"
+INSTALL_HINT = (
+    "local embeddings need the optional extra: install okf-backend[local]"
+    " (in this repo: uv sync --all-packages --extra local)"
+)
 
 
 class EmbeddingError(RuntimeError):
@@ -19,6 +33,18 @@ class EmbeddingConfig:
     api_key: str | None = None
     timeout: float = 30.0
     batch_size: int = 32
+
+
+@dataclass(frozen=True)
+class LocalEmbeddingConfig:
+    """An in-process fastembed model; ``cache_dir`` is where it is downloaded."""
+
+    model: str = DEFAULT_LOCAL_MODEL
+    cache_dir: str | None = None
+    batch_size: int = 32
+
+
+AnyEmbeddingConfig = EmbeddingConfig | LocalEmbeddingConfig
 
 
 def _normalize(vector: list[float]) -> list[float]:
@@ -72,3 +98,69 @@ def embed_texts(
     if len({len(v) for v in vectors}) > 1:
         raise EmbeddingError("embedding server returned vectors of differing dimensions")
     return [_normalize(v) for v in vectors]
+
+
+# Loaded local models, one per (model, cache_dir) for the life of the process.
+_MODELS: dict[tuple[str, str | None], object] = {}
+_MODELS_LOCK = threading.Lock()
+
+
+def load_local_model(config: LocalEmbeddingConfig):
+    """The fastembed ``TextEmbedding`` for ``config``, loading (and downloading) it once.
+
+    Raises :class:`EmbeddingError` when the extra is missing or the model cannot
+    be downloaded or loaded; a failed load is not cached, so a later call retries.
+    """
+    key = (config.model, config.cache_dir)
+    model = _MODELS.get(key)
+    if model is not None:
+        return model
+    with _MODELS_LOCK:
+        model = _MODELS.get(key)
+        if model is not None:
+            return model
+        try:
+            from fastembed import TextEmbedding
+        except ImportError as exc:
+            raise EmbeddingError(INSTALL_HINT) from exc
+        try:
+            model = TextEmbedding(model_name=config.model, cache_dir=config.cache_dir)
+        except Exception as exc:  # noqa: BLE001 - download/IO/unknown-model errors vary
+            raise EmbeddingError(
+                f"could not load local embedding model {config.model!r}: {exc}"
+            ) from exc
+        _MODELS[key] = model
+        return model
+
+
+def embed_local(texts: list[str], config: LocalEmbeddingConfig) -> list[list[float]]:
+    """Embed ``texts`` in-process; returns L2-normalized vectors in input order."""
+    if not texts:
+        return []
+    model = load_local_model(config)
+    try:
+        vectors = [
+            list(map(float, v)) for v in model.embed(texts, batch_size=config.batch_size)
+        ]
+    except Exception as exc:  # noqa: BLE001 - onnxruntime/tokenizer errors vary
+        raise EmbeddingError(f"local embedding with {config.model!r} failed: {exc}") from exc
+    if len(vectors) != len(texts):
+        raise EmbeddingError(
+            f"local model {config.model!r} returned {len(vectors)} vectors for {len(texts)} inputs"
+        )
+    return [_normalize(v) for v in vectors]
+
+
+def embedder_for(config: AnyEmbeddingConfig) -> Callable[[list[str]], list[list[float]]]:
+    """A ``texts -> vectors`` function for ``config``'s provider."""
+    if isinstance(config, LocalEmbeddingConfig):
+        return lambda texts: embed_local(texts, config)
+    return lambda texts: embed_texts(texts, config)
+
+
+def model_key(config: AnyEmbeddingConfig) -> str:
+    """The model name the vector store records; local models get a ``local:`` prefix
+    so switching provider with the same model name still rebuilds the store."""
+    if isinstance(config, LocalEmbeddingConfig):
+        return f"local:{config.model}"
+    return config.model
