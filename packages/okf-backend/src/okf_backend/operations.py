@@ -28,7 +28,7 @@ from okf_core import (
     strip_link_ids,
 )
 
-from okf_backend.embeddings import EmbeddingConfig, embed_texts
+from okf_backend.embeddings import AnyEmbeddingConfig, embedder_for, model_key
 from okf_backend.vector_store import Embedder, VectorStore, workspace_db_path
 
 
@@ -585,7 +585,7 @@ def search_workspace(
     top_k: int = 5,
     paths: list[str] | None = None,
     *,
-    config: EmbeddingConfig | None,
+    config: AnyEmbeddingConfig | None,
     max_chars: int = 6000,
     embed: Embedder | None = None,
     db_path: Path | str | None = None,
@@ -615,12 +615,13 @@ def search_workspace(
             raise FileNotFoundError(f"no directory {p!r} in workspace {workspace.name!r}")
     if config is None:
         raise ValueError(
-            "embedding is not configured: set OKF_EMBEDDING_URL and OKF_EMBEDDING_MODEL"
+            "embedding is not configured: set OKF_EMBEDDING_PROVIDER=local,"
+            " or OKF_EMBEDDING_URL and OKF_EMBEDDING_MODEL"
         )
-    embedder = embed or (lambda texts: embed_texts(texts, config))
+    embedder = embed or embedder_for(config)
     store = VectorStore(db_path or workspace_db_path(workspace))
     try:
-        store.sync(workspace.storage, embedder, model=config.model, max_chars=max_chars)
+        store.sync(workspace.storage, embedder, model=model_key(config), max_chars=max_chars)
         return store.query(embedder([query])[0], top_k, paths=scope)
     finally:
         store.close()

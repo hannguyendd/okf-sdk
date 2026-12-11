@@ -5,7 +5,10 @@ Shared backend for OKF tooling. It holds:
 - `okf_backend.operations`: add/patch/move/delete/describe/mkdir/reindex and
   get/list/read_index over a workspace (a workspace is one OKF bundle);
 - `okf_backend.embeddings`, `okf_backend.vector_store` and search (embeddings
-  plus sqlite-vec, stored in the workspace's `.okf/vectors.db`);
+  plus sqlite-vec, stored in the workspace's `.okf/vectors.db`). Embeddings come
+  from an OpenAI-compatible server or, with `OKF_EMBEDDING_PROVIDER=local` and
+  the optional `[local]` extra, a built-in fastembed model
+  (`okf-embed-download` pre-fetches it);
 - `okf_backend.settings.BackendSettings` (`OKF_EMBEDDING_*` environment
   configuration from the environment, `./.env`, then `<OKF_HOME>/.env`; see
   `.env.example`);

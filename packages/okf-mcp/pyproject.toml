@@ -11,6 +11,10 @@ dependencies = [
     "okf-backend",
 ]
 
+[project.optional-dependencies]
+# In-process embedding model for semantic search (OKF_EMBEDDING_PROVIDER=local).
+local = ["okf-backend[local]"]
+
 [project.scripts]
 okf-mcp = "okf_mcp.server:main"
 

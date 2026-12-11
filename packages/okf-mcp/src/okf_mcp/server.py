@@ -321,6 +321,7 @@ async def search(
     `{workspace, hits}`; hits are `{kind, dir, path, score, excerpt}`, best
     first, up to `top_k` (1-20). Then go deeper with `read_index` / `list` /
     `get` on a hit's `dir`. Concept bodies are not searched. Needs
+    OKF_EMBEDDING_PROVIDER=local (built-in model, downloaded on first use) or
     OKF_EMBEDDING_URL and OKF_EMBEDDING_MODEL; the first search after changes
     embeds what changed, so it can be slower.
     """

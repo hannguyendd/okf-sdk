@@ -13,10 +13,15 @@ dependencies = [
     "uvicorn>=0.30",
 ]
 
+[project.optional-dependencies]
+# In-process embedding model for semantic search (OKF_EMBEDDING_PROVIDER=local).
+local = ["fastembed>=0.9"]
+
 [project.scripts]
 okf-backend = "okf_backend.server:main"
 okf-migrate-v2 = "okf_backend.migrate:main"
 okf-audit = "okf_backend.audit_cli:main"
+okf-embed-download = "okf_backend.embed_cli:main"
 
 [build-system]
 requires = ["hatchling"]
