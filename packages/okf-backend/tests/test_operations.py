@@ -960,3 +960,34 @@ def test_create_directory_rejects_existing(tmp_path):
     operations.create_directory(tmp_path, "notes")
     with pytest.raises(FileExistsError):
         operations.create_directory(tmp_path, "notes")
+
+
+def test_search_uses_local_embedder_and_local_model_key(tmp_path, monkeypatch):
+    import sqlite3
+
+    from okf_backend.embeddings import LocalEmbeddingConfig
+
+    seen = []
+    emb = _SearchEmbedder()
+
+    def fake_embedder_for(config):
+        seen.append(config)
+        return emb
+
+    monkeypatch.setattr(operations, "embedder_for", fake_embedder_for)
+    cfg = LocalEmbeddingConfig(model="bge")
+    hits = operations.search_workspace(
+        _workspace(tmp_path), "alpha", config=cfg, db_path=tmp_path / "v.db"
+    )
+    assert seen == [cfg] and emb.calls
+    assert hits[0]["path"] == "a/_index.md"
+    conn = sqlite3.connect(tmp_path / "v.db")
+    try:
+        assert conn.execute("SELECT value FROM meta WHERE key='model'").fetchone() == ("local:bge",)
+    finally:
+        conn.close()
+
+
+def test_search_unconfigured_message_mentions_local_provider(tmp_path):
+    with pytest.raises(ValueError, match="OKF_EMBEDDING_PROVIDER=local"):
+        operations.search_workspace(_workspace(tmp_path), "alpha", config=None, db_path=tmp_path / "v.db")

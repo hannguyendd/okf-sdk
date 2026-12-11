@@ -2,10 +2,11 @@
 
 import pytest
 
+from okf_backend.embeddings import LocalEmbeddingConfig
 from okf_backend.settings import BackendSettings
 
 _KEYS = ("OKF_EMBEDDING_URL", "OKF_EMBEDDING_MODEL", "OKF_EMBEDDING_API_KEY",
-         "OKF_EMBEDDING_MAX_CHARS")
+         "OKF_EMBEDDING_MAX_CHARS", "OKF_EMBEDDING_PROVIDER", "OKF_EMBEDDING_CACHE_DIR")
 
 
 @pytest.fixture
@@ -51,3 +52,34 @@ def test_explicit_none_skips_env_files(dirs):
     home, _ = dirs
     (home / ".env").write_text("OKF_EMBEDDING_URL=http://home/v1\nOKF_EMBEDDING_MODEL=m\n")
     assert BackendSettings(_env_file=None).embedding_config() is None
+
+
+def test_local_provider_defaults(dirs):
+    home, _ = dirs
+    (home / ".env").write_text("OKF_EMBEDDING_PROVIDER=local\n")
+    cfg = BackendSettings().embedding_config()
+    assert cfg == LocalEmbeddingConfig(model="BAAI/bge-small-en-v1.5", cache_dir=str(home / "models"))
+
+
+def test_local_provider_model_and_cache_dir_override(dirs, monkeypatch, tmp_path):
+    monkeypatch.setenv("OKF_EMBEDDING_PROVIDER", "local")
+    monkeypatch.setenv("OKF_EMBEDDING_MODEL", "intfloat/multilingual-e5-small")
+    monkeypatch.setenv("OKF_EMBEDDING_CACHE_DIR", str(tmp_path / "c"))
+    cfg = BackendSettings().embedding_config()
+    assert (cfg.model, cfg.cache_dir) == ("intfloat/multilingual-e5-small", str(tmp_path / "c"))
+
+
+def test_provider_is_case_insensitive_and_ignores_url(dirs, monkeypatch):
+    monkeypatch.setenv("OKF_EMBEDDING_PROVIDER", " LOCAL ")
+    monkeypatch.setenv("OKF_EMBEDDING_URL", "http://stale/v1")
+    assert isinstance(BackendSettings().embedding_config(), LocalEmbeddingConfig)
+
+
+def test_http_provider_unchanged_without_url(dirs):
+    assert BackendSettings().embedding_config() is None
+
+
+def test_unknown_provider_is_rejected(dirs, monkeypatch):
+    monkeypatch.setenv("OKF_EMBEDDING_PROVIDER", "ollama")
+    with pytest.raises(ValueError):  # pydantic ValidationError
+        BackendSettings()
