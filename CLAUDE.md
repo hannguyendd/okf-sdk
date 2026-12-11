@@ -46,7 +46,10 @@ listing*; *index* and *bundle* no longer name a top-level directory.
 **`packages/okf-backend`** — the shared backend: `okf_backend.operations`
 (add, patch, move, delete, describe, mkdir, reindex, get/list/read_index),
 semantic search (embeddings + sqlite-vec in `.okf/vectors.db`, synced lazily
-at search time), `BackendSettings` (`OKF_EMBEDDING_*`; env > `./.env` >
+at search time; embeddings from an OpenAI-compatible server, or in-process
+with `OKF_EMBEDDING_PROVIDER=local` via the optional `okf-backend[local]`
+fastembed extra — `uv sync --all-packages --extra local`, `okf-embed-download`
+pre-fetches the model), `BackendSettings` (`OKF_EMBEDDING_*`; env > `./.env` >
 `<OKF_HOME>/.env`), and the Starlette REST
 API under `/api/workspaces/{ws}/...` (no index segment: `concepts/...`,
 `dirs/...`, `search?paths=`, `color`). Run: `uv run okf-backend [--read-only]

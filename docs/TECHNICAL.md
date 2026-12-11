@@ -72,7 +72,9 @@ Environment:
 | Variable | Default | What it does |
 |---|---|---|
 | `OKF_HOME` | `~/.okf` | where workspaces live |
-| `OKF_EMBEDDING_URL` / `OKF_EMBEDDING_MODEL` | unset | an OpenAI-compatible embeddings server; enables search |
+| `OKF_EMBEDDING_PROVIDER` | `http` | `local` runs a built-in model in-process (see [Search](#search)) |
+| `OKF_EMBEDDING_URL` / `OKF_EMBEDDING_MODEL` | unset | an OpenAI-compatible embeddings server; enables search (with `local`, only the model, default `BAAI/bge-small-en-v1.5`) |
+| `OKF_EMBEDDING_CACHE_DIR` | `<OKF_HOME>/models` | where the `local` model is downloaded |
 | `OKF_AUDIT` | on | `0`/`false` stops recording the audit trail |
 
 `OKF_EMBEDDING_*` may also come from a dotenv file: `./.env` (the directory the
@@ -173,11 +175,33 @@ okf-claude summarize-weeks -w <ws> --all-projects # backfill weekly summaries no
 ## Search
 
 Search is semantic: it embeds each folder's `_index.md` listing (which carries
-the folder's description) through a local OpenAI-compatible embeddings server, stored in the
-workspace's `.okf/vectors.db` (sqlite-vec) and synced lazily at search time.
-Without `OKF_EMBEDDING_URL` and `OKF_EMBEDDING_MODEL`, search is off and Okie
-naps on the search page. The REST route is `GET /api/workspaces/{ws}/search?paths=`
+the folder's description) through a local OpenAI-compatible embeddings server
+or a built-in model, stored in the workspace's `.okf/vectors.db` (sqlite-vec) and
+synced lazily at search time. Without `OKF_EMBEDDING_PROVIDER=local` or both
+`OKF_EMBEDDING_URL` and `OKF_EMBEDDING_MODEL`, search is off and Okie naps on
+the search page. The REST route is `GET /api/workspaces/{ws}/search?paths=`
 (and the MCP tool takes `paths`: directory prefixes to limit the search).
+
+### Built-in model (no server)
+
+`OKF_EMBEDDING_PROVIDER=local` runs a [fastembed](https://github.com/qdrant/fastembed)
+(ONNX, no PyTorch) model inside the backend / MCP server, so no Ollama or LM
+Studio is needed. It is an optional extra:
+
+```bash
+uv sync --all-packages --extra local     # in this repo; elsewhere: okf-backend[local]
+echo 'OKF_EMBEDDING_PROVIDER=local' >> ~/.okf/.env
+uv run okf-embed-download                # fetch the model now (else: on the first search)
+```
+
+The default model is `BAAI/bge-small-en-v1.5` (English, 384 dimensions, ~130 MB);
+for other languages try `OKF_EMBEDDING_MODEL=intfloat/multilingual-e5-small`.
+Models are cached in `OKF_EMBEDDING_CACHE_DIR` (default `<OKF_HOME>/models`).
+These models read about 512 tokens, so text past ~2000 characters of an
+`_index.md` is ignored; lower `OKF_EMBEDDING_MAX_CHARS` to match. Each process
+loads its own copy (~100–500 MB of RAM): with one `okf-mcp` per workspace, that
+is one copy per workspace. Switching provider or model rebuilds the vectors on
+the next search. A plain `uv sync` removes the extra again.
 
 ## Audit trail
 

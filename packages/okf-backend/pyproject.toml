@@ -21,6 +21,7 @@ local = ["fastembed>=0.9"]
 okf-backend = "okf_backend.server:main"
 okf-migrate-v2 = "okf_backend.migrate:main"
 okf-audit = "okf_backend.audit_cli:main"
+okf-embed-download = "okf_backend.embed_cli:main"
 
 [build-system]
 requires = ["hatchling"]

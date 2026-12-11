@@ -52,7 +52,7 @@ removes the servers it no longer needs; `uninstall` removes all of them.
 | `--model` | `haiku` | Model that writes episode summaries. |
 | `--recent` | `5` | Episodes listed at session start (`0` for guidance only). |
 | `--episodes` | first `--workspace` | Workspace that session episodes are written to and read from. |
-| `--server-env KEY=VALUE` | | Extra MCP server env, e.g. `OKF_EMBEDDING_URL=http://localhost:1234/v1` and `OKF_EMBEDDING_MODEL=...` to enable `search`. Repeatable. |
+| `--server-env KEY=VALUE` | | Extra MCP server env, e.g. `OKF_EMBEDDING_URL=http://localhost:1234/v1` and `OKF_EMBEDDING_MODEL=...`, or `OKF_EMBEDDING_PROVIDER=local` for the built-in model, to enable `search`. Repeatable. |
 
 Upgrading from the bundle era (before `--bundle` was removed)? Run
 `uv run okf-migrate-v2 --dry-run`, then `uv run okf-migrate-v2`, then
